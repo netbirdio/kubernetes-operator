@@ -15,7 +15,16 @@ package v1alpha1
 // differs. Posture checks and rule descriptions are not part of the spec: changes to
 // them made outside the cluster are not reverted, but the next update removes them.
 type PolicySpecApplyConfiguration struct {
-	// Name of the policy.
+	// Name of the policy. Netbird lets several policies share a name, but Policies must
+	// not: a Netbird policy that already has this name is adopted, unless another Policy
+	// or an NBPolicy owns it or more than one policy has the name, which sets
+	// Ready=False with reason Conflict, and so does renaming a Policy to a name another
+	// policy has. An adopted policy that differs from the spec is brought to it, which
+	// replaces its rules and removes its posture checks. Deleting the Policy deletes the
+	// policy its status records, so a policy with this name that it had not adopted yet
+	// is left alone. Owners are only known within one cluster: Policies with the same
+	// name in clusters that share a Netbird account adopt, change and delete the same
+	// policy.
 	Name *string `json:"name,omitempty"`
 	// Description of the policy.
 	Description *string `json:"description,omitempty"`

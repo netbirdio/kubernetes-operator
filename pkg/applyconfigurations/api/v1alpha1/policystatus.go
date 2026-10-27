@@ -17,7 +17,7 @@ type PolicyStatusApplyConfiguration struct {
 	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
 	// Conditions holds the conditions for the Policy.
 	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
-	// PolicyID is the id of the created policy.
+	// PolicyID is the id of the Netbird policy that the Policy created or adopted.
 	PolicyID *string `json:"policyID,omitempty"`
 }
 

@@ -17,8 +17,10 @@ import (
 //
 // A Policy is namespaced, but the Netbird policy it manages applies to the whole
 // account, and its groups can be any group of the account. Whoever can create or update
-// Policies can therefore let any group reach any other, so grant those rights on
-// policies.netbird.io as you would access to the Netbird account.
+// Policies can therefore let any group reach any other, and, since a Policy adopts the
+// Netbird policy with its name, take over, rewrite and delete any policy with a unique
+// name that no other Policy or NBPolicy owns, the account's default policy included.
+// Grant those rights on policies.netbird.io as you would access to the Netbird account.
 type PolicyApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`

@@ -21,7 +21,9 @@ import (
 	netbird "github.com/netbirdio/netbird/shared/management/client/rest"
 	"github.com/netbirdio/netbird/shared/management/http/api"
 
+	nbv1 "github.com/netbirdio/kubernetes-operator/api/v1"
 	nbv1alpha1 "github.com/netbirdio/kubernetes-operator/api/v1alpha1"
+	"github.com/netbirdio/kubernetes-operator/internal/k8sutil"
 	"github.com/netbirdio/kubernetes-operator/internal/netbirdmock"
 )
 
@@ -38,8 +40,9 @@ var _ = Describe("Policy Controller", func() {
 			var nbClient *netbird.Client
 			nbClient, nbRecorder = netbirdmock.RecordingClient()
 			policyRec = &PolicyReconciler{
-				Client:  k8sClient,
-				Netbird: nbClient,
+				Client:    k8sClient,
+				APIReader: k8sClient,
+				Netbird:   nbClient,
 			}
 
 			source, err := policyRec.Netbird.Groups.Create(ctx, api.GroupRequest{Name: "developers"})
@@ -291,7 +294,8 @@ var _ = Describe("Policy Controller", func() {
 						return c.SubResource(subResourceName).Patch(ctx, obj, patch, opts...)
 					},
 				}),
-				Netbird: policyRec.Netbird,
+				APIReader: k8sClient,
+				Netbird:   policyRec.Netbird,
 			}
 			_, err = failing.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
 			Expect(err).To(MatchError(statusErr))
@@ -299,6 +303,14 @@ var _ = Describe("Policy Controller", func() {
 			Expect(k8sClient.Get(ctx, nn, policy)).To(Succeed())
 			Expect(policy.Status.PolicyID).To(BeEmpty())
 			Expect(meta.IsStatusConditionTrue(policy.Status.Conditions, nbv1alpha1.ReadyCondition)).To(BeFalse())
+
+			By("taking back its own policy once the status can be written")
+			reconcilePolicy(policy)
+			Expect(meta.IsStatusConditionTrue(policy.Status.Conditions, nbv1alpha1.ReadyCondition)).To(BeTrue())
+			policies, err := policyRec.Netbird.Policies.List(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(policies).To(HaveLen(1))
+			Expect(policy.Status.PolicyID).To(Equal(*policies[0].Id))
 		})
 
 		It("recreates a policy deleted outside the cluster", func() {
@@ -313,6 +325,308 @@ var _ = Describe("Policy Controller", func() {
 			_, err := policyRec.Netbird.Policies.Get(ctx, policy.Status.PolicyID)
 			Expect(err).NotTo(HaveOccurred())
 		})
+
+		It("adopts an existing policy with the same name", func() {
+			existing, err := policyRec.Netbird.Policies.Create(ctx, api.PostApiPoliciesJSONRequestBody{
+				Name:    "developers-to-services",
+				Enabled: false,
+				Rules:   outsideRule(),
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+
+			Expect(meta.IsStatusConditionTrue(policy.Status.Conditions, nbv1alpha1.ReadyCondition)).To(BeTrue())
+			Expect(policy.Status.PolicyID).To(Equal(*existing.Id))
+			Expect(nbRecorder.Count("POST /api/policies")).To(Equal(1), "only the policy created beforehand")
+			resp, err := policyRec.Netbird.Policies.Get(ctx, *existing.Id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Enabled).To(BeTrue(), "the adopted policy is brought to the spec")
+			Expect(resp.Rules).To(HaveLen(1))
+			Expect(resp.Rules[0].Protocol).To(Equal(api.PolicyRuleProtocolTcp))
+			Expect(*resp.Rules[0].Ports).To(Equal([]string{"443"}))
+
+			By("deleting the adopted policy with the resource")
+			Expect(k8sClient.Delete(ctx, policy)).To(Succeed())
+			_, err = policyRec.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = policyRec.Netbird.Policies.Get(ctx, *existing.Id)
+			Expect(netbird.IsNotFound(err)).To(BeTrue())
+		})
+
+		It("takes back its own policy after losing its status", func() {
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+			policyID := policy.Status.PolicyID
+
+			policy.Status.PolicyID = ""
+			Expect(k8sClient.Status().Update(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+			Expect(policy.Status.PolicyID).To(Equal(policyID))
+			Expect(nbRecorder.Count("POST /api/policies")).To(Equal(1), "no second policy is created")
+			Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(Equal(0), "a policy that already matches is adopted as it is")
+		})
+
+		It("does not adopt a policy another Policy owns", func() {
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+
+			other := newPolicy()
+			other.Name = "other"
+			Expect(k8sClient.Create(ctx, other)).To(Succeed())
+			otherKey := client.ObjectKeyFromObject(other)
+
+			// A cache that does not list the owner yet must not let the second Policy
+			// take the policy: the owner is looked up through the API reader.
+			uncached, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			stale := &PolicyReconciler{
+				Client: interceptor.NewClient(uncached, interceptor.Funcs{
+					List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+						return nil
+					},
+				}),
+				APIReader: k8sClient,
+				Netbird:   policyRec.Netbird,
+			}
+			_, err = stale.Reconcile(ctx, reconcile.Request{NamespacedName: otherKey})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, otherKey, other)).To(Succeed())
+
+			ready := meta.FindStatusCondition(other.Status.Conditions, nbv1alpha1.ReadyCondition)
+			Expect(ready).NotTo(BeNil())
+			Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready.Reason).To(Equal(nbv1alpha1.ConflictReason))
+			Expect(other.Status.PolicyID).To(BeEmpty())
+			Expect(nbRecorder.Count("POST /api/policies")).To(Equal(1), "no second policy is created")
+
+			By("leaving the owner's policy in place when the conflicting resource is deleted")
+			Expect(k8sClient.Delete(ctx, other)).To(Succeed())
+			_, err = policyRec.Reconcile(ctx, reconcile.Request{NamespacedName: otherKey})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = policyRec.Netbird.Policies.Get(ctx, policy.Status.PolicyID)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		DescribeTable("does not adopt a policy that an NBPolicy manages", func(hold func(*nbv1.NBPolicy, *string)) {
+			existing, err := policyRec.Netbird.Policies.Create(ctx, api.PostApiPoliciesJSONRequestBody{
+				Name:  "developers-to-services",
+				Rules: outsideRule(),
+			})
+			Expect(err).NotTo(HaveOccurred())
+			nbPolicy := &nbv1.NBPolicy{
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "legacy-"},
+				Spec:       nbv1.NBPolicySpec{Name: "developers-to-services"},
+			}
+			Expect(k8sClient.Create(ctx, nbPolicy)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, nbPolicy))).To(Succeed())
+			})
+			hold(nbPolicy, existing.Id)
+			Expect(k8sClient.Status().Update(ctx, nbPolicy)).To(Succeed())
+
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+			Expect(policy.Status.PolicyID).To(BeEmpty())
+			ready := meta.FindStatusCondition(policy.Status.Conditions, nbv1alpha1.ReadyCondition)
+			Expect(ready).NotTo(BeNil())
+			Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready.Reason).To(Equal(nbv1alpha1.ConflictReason))
+			Expect(ready.Message).To(ContainSubstring("NBPolicy " + nbPolicy.Name))
+			Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(Equal(0))
+
+			By("leaving the NBPolicy's policy in place when the Policy is deleted")
+			Expect(k8sClient.Delete(ctx, policy)).To(Succeed())
+			_, err = policyRec.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = policyRec.Netbird.Policies.Get(ctx, *existing.Id)
+			Expect(err).NotTo(HaveOccurred())
+		},
+			Entry("as its TCP policy", func(nbPolicy *nbv1.NBPolicy, id *string) { nbPolicy.Status.TCPPolicyID = id }),
+			Entry("as its UDP policy", func(nbPolicy *nbv1.NBPolicy, id *string) { nbPolicy.Status.UDPPolicyID = id }),
+		)
+
+		It("does not pick one of several policies with the same name", func() {
+			for range 2 {
+				_, err := policyRec.Netbird.Policies.Create(ctx, api.PostApiPoliciesJSONRequestBody{
+					Name:  "developers-to-services",
+					Rules: outsideRule(),
+				})
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+
+			ready := meta.FindStatusCondition(policy.Status.Conditions, nbv1alpha1.ReadyCondition)
+			Expect(ready).NotTo(BeNil())
+			Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready.Reason).To(Equal(nbv1alpha1.ConflictReason))
+			Expect(ready.Message).To(ContainSubstring("2 Netbird policies"))
+			Expect(policy.Status.PolicyID).To(BeEmpty())
+			Expect(nbRecorder.Count("POST /api/policies")).To(Equal(2), "only the policies created beforehand")
+			Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(Equal(0))
+		})
+
+		It("refuses a rename to a name another policy has", func() {
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+			policyID := policy.Status.PolicyID
+			_, err := policyRec.Netbird.Policies.Create(ctx, api.PostApiPoliciesJSONRequestBody{
+				Name:  "taken",
+				Rules: outsideRule(),
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			policy.Spec.Name = "taken"
+			Expect(k8sClient.Update(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+			ready := meta.FindStatusCondition(policy.Status.Conditions, nbv1alpha1.ReadyCondition)
+			Expect(ready).NotTo(BeNil())
+			Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+			Expect(ready.Reason).To(Equal(nbv1alpha1.ConflictReason))
+			Expect(policy.Status.PolicyID).To(Equal(policyID))
+			Expect(policy.Status.ObservedGeneration).To(Equal(policy.Generation), "a conflict is the answer to this generation")
+			Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(Equal(0))
+
+			By("renaming to a free name")
+			policy.Spec.Name = "free"
+			Expect(k8sClient.Update(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+			Expect(meta.IsStatusConditionTrue(policy.Status.Conditions, nbv1alpha1.ReadyCondition)).To(BeTrue())
+			resp, err := policyRec.Netbird.Policies.Get(ctx, policyID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Name).To(Equal("free"))
+		})
+
+		It("leaves a policy it never adopted in place on deletion", func() {
+			existing, err := policyRec.Netbird.Policies.Create(ctx, api.PostApiPoliciesJSONRequestBody{
+				Name:  "developers-to-services",
+				Rules: outsideRule(),
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			// The Policy got its finalizer, but was deleted before it adopted the policy.
+			policy := newPolicy()
+			policy.Finalizers = []string{k8sutil.Finalizer("policy")}
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, policy)).To(Succeed())
+			_, err = policyRec.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(kerrors.IsNotFound(k8sClient.Get(ctx, nn, policy))).To(BeTrue())
+			_, err = policyRec.Netbird.Policies.Get(ctx, *existing.Id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(nbRecorder.Count("DELETE /api/policies/{id}")).To(Equal(0))
+		})
+
+		It("leaves a policy that replaced its own in place on deletion", func() {
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+
+			// The recorded policy is gone, and the one created in its place outside the
+			// cluster was never adopted.
+			Expect(policyRec.Netbird.Policies.Delete(ctx, policy.Status.PolicyID)).To(Succeed())
+			replacement, err := policyRec.Netbird.Policies.Create(ctx, api.PostApiPoliciesJSONRequestBody{
+				Name:  "developers-to-services",
+				Rules: outsideRule(),
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(k8sClient.Delete(ctx, policy)).To(Succeed())
+			_, err = policyRec.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(kerrors.IsNotFound(k8sClient.Get(ctx, nn, policy))).To(BeTrue())
+			_, err = policyRec.Netbird.Policies.Get(ctx, *replacement.Id)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("records an adopted policy before changing it", func() {
+			existing, err := policyRec.Netbird.Policies.Create(ctx, api.PostApiPoliciesJSONRequestBody{
+				Name:    "developers-to-services",
+				Enabled: false,
+				Rules:   outsideRule(),
+			})
+			Expect(err).NotTo(HaveOccurred())
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+
+			// A status that cannot be written must stop the adoption before the policy is
+			// changed: deletion would not know about it. Only the write that records the
+			// id fails, and the one that reports the failure must not record it instead.
+			uncached, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			statusErr := errors.New("status patch failed")
+			statusPatches := 0
+			failing := &PolicyReconciler{
+				Client: interceptor.NewClient(uncached, interceptor.Funcs{
+					SubResourcePatch: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+						statusPatches++
+						if statusPatches == 1 {
+							return statusErr
+						}
+						return c.SubResource(subResourceName).Patch(ctx, obj, patch, opts...)
+					},
+				}),
+				APIReader: k8sClient,
+				Netbird:   policyRec.Netbird,
+			}
+			_, err = failing.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).To(MatchError(statusErr))
+			Expect(statusPatches).To(BeNumerically(">", 1), "the failure is reported by a later write")
+			Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(Equal(0))
+			Expect(k8sClient.Get(ctx, nn, policy)).To(Succeed())
+			ready := meta.FindStatusCondition(policy.Status.Conditions, nbv1alpha1.ReadyCondition)
+			Expect(ready).NotTo(BeNil())
+			Expect(ready.Reason).To(Equal(nbv1alpha1.FailedReason))
+			Expect(policy.Status.PolicyID).To(BeEmpty())
+
+			By("adopting it once the status can be written")
+			reconcilePolicy(policy)
+			Expect(policy.Status.PolicyID).To(Equal(*existing.Id))
+			Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(Equal(1))
+		})
+
+		DescribeTable("deletes its policy when the cache is behind its own status", func(cached string) {
+			policy := newPolicy()
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcilePolicy(policy)
+			policyID := policy.Status.PolicyID
+			Expect(k8sClient.Delete(ctx, policy)).To(Succeed())
+
+			// A Policy deleted while it is being reconciled is reconciled again at once,
+			// before the cache has the status the first pass wrote.
+			uncached, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			stale := &PolicyReconciler{
+				Client: interceptor.NewClient(uncached, interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						err := c.Get(ctx, key, obj, opts...)
+						if p, ok := obj.(*nbv1alpha1.Policy); ok && err == nil {
+							p.Status.PolicyID = cached
+						}
+						return err
+					},
+				}),
+				APIReader: k8sClient,
+				Netbird:   policyRec.Netbird,
+			}
+			_, err = stale.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(kerrors.IsNotFound(k8sClient.Get(ctx, nn, policy))).To(BeTrue())
+			_, err = policyRec.Netbird.Policies.Get(ctx, policyID)
+			Expect(netbird.IsNotFound(err)).To(BeTrue())
+		},
+			Entry("without the policy id", ""),
+			Entry("with the id of an earlier policy", "replaced"),
+		)
 
 		It("deletes the policy with the resource", func() {
 			policy := newPolicy()

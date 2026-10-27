@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -21,6 +22,7 @@ import (
 	netbird "github.com/netbirdio/netbird/shared/management/client/rest"
 	"github.com/netbirdio/netbird/shared/management/http/api"
 
+	nbv1 "github.com/netbirdio/kubernetes-operator/api/v1"
 	nbv1alpha1 "github.com/netbirdio/kubernetes-operator/api/v1alpha1"
 	"github.com/netbirdio/kubernetes-operator/internal/k8sutil"
 	"github.com/netbirdio/kubernetes-operator/internal/netbirdutil"
@@ -29,6 +31,10 @@ import (
 // PolicyReconciler reconciles a Policy object into a Netbird policy with a single rule.
 type PolicyReconciler struct {
 	client.Client
+	// APIReader reads Policy resources straight from the API server when deciding
+	// whether another Policy owns a Netbird policy, so that a Policy that has just taken
+	// a policy is seen even before the cache catches up with its status.
+	APIReader client.Reader
 
 	Netbird *netbird.Client
 }
@@ -37,11 +43,16 @@ type PolicyReconciler struct {
 // +kubebuilder:rbac:groups=netbird.io,resources=policies/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=netbird.io,resources=policies/finalizers,verbs=update
 
-// Reconcile creates or updates the Netbird policy for a Policy, and deletes it when the
-// Policy is deleted.
+// Reconcile creates, adopts or updates the Netbird policy for a Policy, and deletes it
+// when the Policy is deleted.
+//
+// The Policy is read from the API server, not the cache. A Policy that changes while it
+// is being reconciled is reconciled again at once, and the cache may not have the status
+// that the first pass just wrote: without the policy id, a deletion would leave the
+// policy in Netbird and a rename would create a second one.
 func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	policy := &nbv1alpha1.Policy{}
-	err := r.Get(ctx, req.NamespacedName, policy)
+	err := r.APIReader.Get(ctx, req.NamespacedName, policy)
 	if err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -80,6 +91,15 @@ func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 				if policyMatches(policyResp, policyReq) {
 					return policy.Status.PolicyID, nil
 				}
+				// A rename must not give the policy a name another one already has:
+				// the operator could then neither adopt that policy nor tell the two
+				// apart.
+				if policyResp.Name != policyReq.Name {
+					err := r.checkNameFree(ctx, policy.Spec.Name, policy.Status.PolicyID)
+					if err != nil {
+						return "", err
+					}
+				}
 				resp, err := r.Netbird.Policies.Update(ctx, policy.Status.PolicyID, api.PolicyCreate(policyReq))
 				if err != nil && !netbird.IsNotFound(err) {
 					return "", err
@@ -89,12 +109,50 @@ func (r *PolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 				}
 			}
 		}
+		// A policy that already exists under this name, created by hand, by a script or
+		// by this resource before its status was lost, is adopted rather than duplicated.
+		existing, err := r.adoptablePolicy(ctx, policy)
+		if err != nil {
+			return "", err
+		}
+		if existing != nil {
+			// The id is recorded before the policy is touched. Deletion only deletes the
+			// policy the status records, so a Policy deleted right after this point still
+			// deletes the policy it took over, and one deleted before it leaves alone a
+			// policy it never changed. If the write fails the id is taken back, so that
+			// the write that reports the failure does not record it instead.
+			previousID := policy.Status.PolicyID
+			policy.Status.PolicyID = *existing.Id
+			err := sp.Patch(ctx, policy)
+			if err != nil {
+				policy.Status.PolicyID = previousID
+				return "", err
+			}
+			if !policyMatches(existing, policyReq) {
+				_, err := r.Netbird.Policies.Update(ctx, *existing.Id, api.PolicyCreate(policyReq))
+				if err != nil {
+					return "", err
+				}
+			}
+			return *existing.Id, nil
+		}
 		resp, err := r.Netbird.Policies.Create(ctx, policyReq)
 		if err != nil {
 			return "", err
 		}
 		return *resp.Id, nil
 	}()
+	var conflict *nameConflictError
+	if errors.As(err, &conflict) {
+		// Retrying does not help until the spec or the other policy changes, so this
+		// generation counts as observed and the Policy waits for the resync.
+		conditions.MarkFalse(policy, nbv1alpha1.ReadyCondition, nbv1alpha1.ConflictReason, "%s", conflict.Error())
+		err = sp.Patch(ctx, policy, patch.WithStatusObservedGeneration{})
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: 15 * time.Minute}, nil
+	}
 	if err != nil {
 		return ctrl.Result{}, r.markNotReady(ctx, sp, policy, nbv1alpha1.FailedReason, "Cannot reconcile the Netbird policy", err)
 	}
@@ -124,6 +182,14 @@ func (r *PolicyReconciler) markNotReady(ctx context.Context, sp *patch.SerialPat
 }
 
 // reconcileDelete deletes the Netbird policy and removes the finalizer.
+//
+// Only the policy the status records is deleted, never one found by name: a policy with
+// the Policy's name that the status does not hold may be one the Policy never adopted, and
+// deleting it cannot be undone. This leaves one gap. Netbird assigns the id when it creates
+// the policy, so a Policy that is deleted after its policy was created but before the
+// status recorded the id, because the write failed or the operator stopped in between,
+// leaves that policy in Netbird. Had the Policy stayed, its next reconcile would have
+// adopted the policy by name.
 func (r *PolicyReconciler) reconcileDelete(ctx context.Context, sp *patch.SerialPatcher, policy *nbv1alpha1.Policy) (ctrl.Result, error) {
 	if policy.Status.PolicyID != "" {
 		err := r.Netbird.Policies.Delete(ctx, policy.Status.PolicyID)
@@ -138,6 +204,96 @@ func (r *PolicyReconciler) reconcileDelete(ctx context.Context, sp *patch.Serial
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+// nameConflictError reports why a Policy cannot take the Netbird policy name in its spec.
+type nameConflictError struct {
+	reason string
+}
+
+func (e *nameConflictError) Error() string {
+	return e.reason
+}
+
+// checkNameFree returns a nameConflictError if a Netbird policy other than the one with
+// id already has the name.
+func (r *PolicyReconciler) checkNameFree(ctx context.Context, name, id string) error {
+	policies, err := r.Netbird.Policies.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range policies {
+		if p.Name == name && (p.Id == nil || *p.Id != id) {
+			return &nameConflictError{reason: fmt.Sprintf("Another Netbird policy is already named %q. Rename or delete it, or pick another name.", name)}
+		}
+	}
+	return nil
+}
+
+// adoptablePolicy returns the Netbird policy with the Policy's name, or nil if there is
+// none. Netbird does not enforce unique policy names, so a name that several policies
+// share is a nameConflictError rather than a guess, and so is a policy that another Policy
+// or an NBPolicy already holds in its status.
+func (r *PolicyReconciler) adoptablePolicy(ctx context.Context, policy *nbv1alpha1.Policy) (*api.Policy, error) {
+	policies, err := r.Netbird.Policies.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var named []api.Policy
+	for _, p := range policies {
+		if p.Name == policy.Spec.Name && p.Id != nil {
+			named = append(named, p)
+		}
+	}
+	switch {
+	case len(named) == 0:
+		return nil, nil
+	case len(named) > 1:
+		return nil, &nameConflictError{reason: fmt.Sprintf("%d Netbird policies are named %q. Rename or delete all but one so that this Policy can adopt it.", len(named), policy.Spec.Name)}
+	}
+	owner, err := r.ownerOf(ctx, policy, *named[0].Id)
+	if err != nil {
+		return nil, err
+	}
+	if owner != "" {
+		return nil, &nameConflictError{reason: fmt.Sprintf("A Netbird policy with this name already belongs to %s.", owner)}
+	}
+	return &named[0], nil
+}
+
+// ownerOf names the resource whose status holds the Netbird policy id: another Policy, or
+// an NBPolicy of the deprecated v1 API, whose controller runs in the same manager and
+// would be left pointing at a policy the Policy may change or delete. It returns "" if
+// there is none. It reads from the API server rather than the cache: Policies are
+// reconciled one at a time, so every status written by an earlier reconcile is visible,
+// and two Policies cannot both take the same policy. An NBPolicy records its policies
+// only after it has created them, so one it has just created is not known as owned yet.
+func (r *PolicyReconciler) ownerOf(ctx context.Context, policy *nbv1alpha1.Policy, id string) (string, error) {
+	policies := &nbv1alpha1.PolicyList{}
+	err := r.APIReader.List(ctx, policies)
+	if err != nil {
+		return "", err
+	}
+	for i := range policies.Items {
+		other := &policies.Items[i]
+		if other.UID != policy.UID && other.Status.PolicyID == id {
+			return fmt.Sprintf("Policy %s", client.ObjectKeyFromObject(other)), nil
+		}
+	}
+	nbPolicies := &nbv1.NBPolicyList{}
+	err = r.APIReader.List(ctx, nbPolicies)
+	if err != nil {
+		return "", err
+	}
+	for i := range nbPolicies.Items {
+		other := &nbPolicies.Items[i]
+		for _, otherID := range []*string{other.Status.TCPPolicyID, other.Status.UDPPolicyID} {
+			if otherID != nil && *otherID == id {
+				return fmt.Sprintf("NBPolicy %s", other.Name), nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // policyRequest builds the Netbird policy for the spec, with its single rule named

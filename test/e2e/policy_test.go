@@ -104,3 +104,66 @@ func TestPolicy(t *testing.T) {
 	e.waitGone(t, policy)
 	requireGone(t, "policy", policyID, e.nb.Policies.Get)
 }
+
+// TestPolicyAdopt adopts a policy created outside the cluster, as when a script
+// created the account's policies before the operator: the Policy brings it to its
+// spec instead of creating a second one, and deleting the Policy deletes it. Both
+// the policy and the Policy stay disabled, so the test grants no access to the
+// tests that run next to it.
+func TestPolicyAdopt(t *testing.T) {
+	t.Parallel()
+	e := requireEnv(t)
+	fx := e.requireNetworkFixtures(t)
+	ns := e.createNamespace(t, "policy-adopt")
+
+	name := "e2e-adopt-" + ns
+	existing, err := e.nb.Policies.Create(t.Context(), api.PostApiPoliciesJSONRequestBody{
+		Name:    name,
+		Enabled: false,
+		Rules: []api.PolicyRuleUpdate{
+			{
+				Name:         name,
+				Enabled:      false,
+				Action:       api.PolicyRuleUpdateActionAccept,
+				Protocol:     api.PolicyRuleUpdateProtocolTcp,
+				Ports:        &[]string{"22"},
+				Sources:      &[]string{fx.clientsGroupID},
+				Destinations: &[]string{fx.clientsGroupID},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	policy := &nbv1alpha1.Policy{
+		ObjectMeta: metav1.ObjectMeta{Name: "adopted", Namespace: ns},
+		Spec: nbv1alpha1.PolicySpec{
+			Name:              name,
+			Enabled:           new(false),
+			SourceGroups:      []nbv1alpha1.GroupReference{{Name: new(clientsGroup)}},
+			DestinationGroups: []nbv1alpha1.GroupReference{{Name: new(clientsGroup)}},
+			Protocol:          "udp",
+			Ports:             []int32{53},
+		},
+	}
+	require.NoError(t, e.k8s.Create(t.Context(), policy))
+	e.waitReady(t, policy)
+	assert.EqualT(t, *existing.Id, policy.Status.PolicyID, "the Policy adopted the existing policy")
+
+	nbPolicy, err := e.nb.Policies.Get(t.Context(), *existing.Id)
+	require.NoError(t, err)
+	require.Len(t, nbPolicy.Rules, 1, "policy rules")
+	assert.EqualT(t, api.PolicyRuleProtocolUdp, nbPolicy.Rules[0].Protocol, "the adopted policy is brought to the spec")
+	policies, err := e.nb.Policies.List(t.Context())
+	require.NoError(t, err)
+	count := 0
+	for _, p := range policies {
+		if p.Name == name {
+			count++
+		}
+	}
+	assert.EqualT(t, 1, count, "no second policy with the name was created")
+
+	require.NoError(t, e.k8s.Delete(t.Context(), policy))
+	e.waitGone(t, policy)
+	requireGone(t, "policy", *existing.Id, e.nb.Policies.Get)
+}

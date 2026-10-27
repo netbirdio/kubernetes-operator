@@ -16,7 +16,16 @@ import (
 // +kubebuilder:validation:XValidation:rule="!((has(self.ports) && size(self.ports) > 0) || (has(self.portRanges) && size(self.portRanges) > 0)) || self.protocol in ['tcp', 'udp']",message="ports and portRanges require protocol tcp or udp"
 // +kubebuilder:validation:XValidation:rule="!(has(self.ports) && size(self.ports) > 0 && has(self.portRanges) && size(self.portRanges) > 0)",message="ports and portRanges cannot both be set"
 type PolicySpec struct {
-	// Name of the policy.
+	// Name of the policy. Netbird lets several policies share a name, but Policies must
+	// not: a Netbird policy that already has this name is adopted, unless another Policy
+	// or an NBPolicy owns it or more than one policy has the name, which sets
+	// Ready=False with reason Conflict, and so does renaming a Policy to a name another
+	// policy has. An adopted policy that differs from the spec is brought to it, which
+	// replaces its rules and removes its posture checks. Deleting the Policy deletes the
+	// policy its status records, so a policy with this name that it had not adopted yet
+	// is left alone. Owners are only known within one cluster: Policies with the same
+	// name in clusters that share a Netbird account adopt, change and delete the same
+	// policy.
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name"`
 
@@ -94,7 +103,7 @@ type PolicyStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// PolicyID is the id of the created policy.
+	// PolicyID is the id of the Netbird policy that the Policy created or adopted.
 	// +optional
 	PolicyID string `json:"policyID,omitempty"`
 }
@@ -109,8 +118,10 @@ type PolicyStatus struct {
 //
 // A Policy is namespaced, but the Netbird policy it manages applies to the whole
 // account, and its groups can be any group of the account. Whoever can create or update
-// Policies can therefore let any group reach any other, so grant those rights on
-// policies.netbird.io as you would access to the Netbird account.
+// Policies can therefore let any group reach any other, and, since a Policy adopts the
+// Netbird policy with its name, take over, rewrite and delete any policy with a unique
+// name that no other Policy or NBPolicy owns, the account's default policy included.
+// Grant those rights on policies.netbird.io as you would access to the Netbird account.
 type Policy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

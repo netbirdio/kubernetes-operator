@@ -477,8 +477,10 @@ Policy is the Schema for the policies API.
 
 A Policy is namespaced, but the Netbird policy it manages applies to the whole
 account, and its groups can be any group of the account. Whoever can create or update
-Policies can therefore let any group reach any other, so grant those rights on
-policies.netbird.io as you would access to the Netbird account.
+Policies can therefore let any group reach any other, and, since a Policy adopts the
+Netbird policy with its name, take over, rewrite and delete any policy with a unique
+name that no other Policy or NBPolicy owns, the account's default policy included.
+Grant those rights on policies.netbird.io as you would access to the Netbird account.
 
 
 
@@ -514,7 +516,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `name` _string_ | Name of the policy. |  | MinLength: 1 <br /> |
+| `name` _string_ | Name of the policy. Netbird lets several policies share a name, but Policies must<br />not: a Netbird policy that already has this name is adopted, unless another Policy<br />or an NBPolicy owns it or more than one policy has the name, which sets<br />Ready=False with reason Conflict, and so does renaming a Policy to a name another<br />policy has. An adopted policy that differs from the spec is brought to it, which<br />replaces its rules and removes its posture checks. Deleting the Policy deletes the<br />policy its status records, so a policy with this name that it had not adopted yet<br />is left alone. Owners are only known within one cluster: Policies with the same<br />name in clusters that share a Netbird account adopt, change and delete the same<br />policy. |  | MinLength: 1 <br /> |
 | `description` _string_ | Description of the policy. |  | Optional: \{\} <br /> |
 | `enabled` _boolean_ | Enabled sets whether the policy is applied. | true | Optional: \{\} <br /> |
 | `action` _string_ | Action accepts or drops the traffic the rule matches. | accept | Enum: [accept drop] <br />Optional: \{\} <br /> |
@@ -541,7 +543,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the last reconciled generation. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions holds the conditions for the Policy. |  | Optional: \{\} <br /> |
-| `policyID` _string_ | PolicyID is the id of the created policy. |  | Optional: \{\} <br /> |
+| `policyID` _string_ | PolicyID is the id of the Netbird policy that the Policy created or adopted. |  | Optional: \{\} <br /> |
 
 
 #### PortRange

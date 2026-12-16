@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -156,6 +157,16 @@ var _ = Describe("NetworkRouter Controller", func() {
 			Expect(nbContainer.LivenessProbe).NotTo(BeNil())
 			Expect(nbContainer.LivenessProbe.Exec.Command).To(Equal([]string{"netbird", "status", "--check", "ready"}))
 			Expect(nbContainer.LivenessProbe.FailureThreshold).To(BeEquivalentTo(6))
+
+			// The forwarder's informer needs list on clusters without WatchList.
+			role := &rbacv1.Role{}
+			roleKey := client.ObjectKey{Name: fmt.Sprintf("networkrouter-%s-forwarder", netRouter.Name), Namespace: nn.Namespace}
+			Expect(k8sClient.Get(ctx, roleKey, role)).To(Succeed())
+			Expect(role.Rules).To(Equal([]rbacv1.PolicyRule{{
+				APIGroups: []string{""},
+				Resources: []string{"configmaps"},
+				Verbs:     []string{"get", "list", "watch"},
+			}}))
 
 			routingPeerResp, err := netRouterRec.Netbird.Networks.Routers(netRouter.Status.NetworkID).Get(ctx, netRouter.Status.RoutingPeerID)
 			Expect(err).NotTo(HaveOccurred())

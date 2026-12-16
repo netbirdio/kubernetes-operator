@@ -253,7 +253,7 @@ func (r *NetworkRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 	roleAC := rbacv1ac.Role(forwarderName, req.Namespace).
 		WithOwnerReferences(ownerRef).
-		WithRules(rbacv1ac.PolicyRule().WithAPIGroups("").WithResources("configmaps").WithVerbs("get", "watch"))
+		WithRules(rbacv1ac.PolicyRule().WithAPIGroups("").WithResources("configmaps").WithVerbs("get", "list", "watch"))
 	err = r.Client.Apply(ctx, roleAC, client.ForceOwnership)
 	if err != nil {
 		return ctrl.Result{}, err

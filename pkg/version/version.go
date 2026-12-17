@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	NetbirdClientImage       = "ghcr.io/netbirdio/netbird:0.82.0@sha256:eca5b274c635bfbb04ec6724a0712d1146190dd450eea199eeb83916fdd94965"
-	KubeApiProxyImage        = "ghcr.io/netbirdio/netbird-kubeapi-proxy:v0.0.6@sha256:d346f9bebda435d6eeb69dd9ab8e6074eda6aaa36eca73e9bb91ef7d562ab045"
-	KubeEgressForwarderImage = "ghcr.io/netbirdio/kube-egress-forwarder:v0.0.3@sha256:8095e8fe03f28c91b9b7bd55617c582143d66fcc5d9bd8264302c97d03c01360"
+	NetbirdClientImage       = "ghcr.io/netbirdio/netbird:0.85.1@sha256:bcdc996fb0435aecc41f9cd25862424e899ede8842b9d71ea85b89e35796a74c"
+	KubeApiProxyImage        = "ghcr.io/netbirdio/netbird-kubeapi-proxy:v0.0.7@sha256:12f6eb1f986985be2a7125ddec69abe8d220b7e65c9268e3cbc1c99aaebf47ea"
+	KubeEgressForwarderImage = "ghcr.io/netbirdio/kube-egress-forwarder:v0.0.4@sha256:120a37e93bdf06c19954e81d92ae7f6bf37585e224d02fa5223c947910f28709"
 )
 
 // version is the operator version the build sets with

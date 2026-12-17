@@ -5,16 +5,16 @@ go 1.27.0
 require (
 	github.com/fluxcd/pkg/runtime v0.122.0
 	github.com/go-logr/logr v1.4.4
-	github.com/go-openapi/testify/v2 v2.8.0
+	github.com/go-openapi/testify/v2 v2.8.2
 	github.com/google/uuid v1.6.0
-	github.com/netbirdio/kube-egress-forwarder v0.0.3
-	github.com/netbirdio/netbird v0.82.0
+	github.com/netbirdio/kube-egress-forwarder v0.0.4
+	github.com/netbirdio/netbird v0.85.1
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.45.0
 	golang.org/x/mod v0.42.0
-	k8s.io/api v0.37.2
-	k8s.io/apimachinery v0.37.2
-	k8s.io/client-go v0.37.2
+	k8s.io/api v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/client-go v0.37.4
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
 	sigs.k8s.io/controller-runtime v0.25.2
 	sigs.k8s.io/gateway-api v1.7.0

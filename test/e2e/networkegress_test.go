@@ -129,9 +129,15 @@ func (e *environment) peerIP(t *testing.T, hostname string) string {
 // serveHTTP answers every connection to port on the peer with a 200 and the
 // body, using the BusyBox nc in the client image. It runs until the peer's
 // container is removed.
+//
+// The responder reads the request headers before it replies. Closing a socket
+// with unread data makes Linux reset the connection and discard whatever has
+// not been sent yet, which can be everything after the status line: printf
+// writes that line separately, and Nagle holds the rest back until it is
+// acknowledged.
 func serveHTTP(t *testing.T, peer *harness.Client, port int, body string) {
 	t.Helper()
-	script := fmt.Sprintf(`printf '#!/bin/sh\nprintf "HTTP/1.0 200 OK\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s"\n' > /tmp/respond-%d.sh`,
+	script := fmt.Sprintf(`printf '#!/bin/sh\nwhile read -r line; do [ ${#line} -le 1 ] && break; done\nprintf "HTTP/1.0 200 OK\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s"\n' > /tmp/respond-%d.sh`,
 		len(body), body, port)
 	start := fmt.Sprintf(`%s && chmod +x /tmp/respond-%d.sh && setsid nc -lk -p %d -e /tmp/respond-%d.sh >/dev/null 2>&1 &`,
 		script, port, port, port)

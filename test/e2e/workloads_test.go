@@ -179,7 +179,7 @@ func (e *environment) newBackend(ctx context.Context, namespace, name string) (*
 	return e.newBackendWith(ctx, namespace, name, corev1.ServiceTypeClusterIP, backendServicePort)
 }
 
-func (e *environment) newBackendWith(ctx context.Context, namespace, name string, serviceType corev1.ServiceType, port int32) (*corev1.Service, error) {
+func (e *environment) newBackendWith(ctx context.Context, namespace, name string, serviceType corev1.ServiceType, port int32, initContainers ...corev1.Container) (*corev1.Service, error) {
 	labels := map[string]string{"app": name}
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -192,6 +192,7 @@ func (e *environment) newBackendWith(ctx context.Context, namespace, name string
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
+					InitContainers: initContainers,
 					Containers: []corev1.Container{
 						{
 							Name:  "http",

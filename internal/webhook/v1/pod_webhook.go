@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -109,20 +110,8 @@ func (d *PodNetbirdInjector) Default(ctx context.Context, pod *corev1.Pod) error
 	}
 
 	// Add resolv volume to containers.
-	for i, container := range pod.Spec.InitContainers {
-		pod.Spec.InitContainers[i].VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
-			Name:      "resolv-conf",
-			MountPath: "/etc/resolv.conf",
-			SubPath:   "resolv.conf",
-		})
-	}
-	for i, container := range pod.Spec.Containers {
-		pod.Spec.Containers[i].VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
-			Name:      "resolv-conf",
-			MountPath: "/etc/resolv.conf",
-			SubPath:   "resolv.conf",
-		})
-	}
+	mountResolvConf(pod, pod.Spec.InitContainers)
+	mountResolvConf(pod, pod.Spec.Containers)
 
 	// Add sidecar container.
 	envVars := []corev1.EnvVar{
@@ -293,6 +282,27 @@ func (d *PodNetbirdInjector) Default(ctx context.Context, pod *corev1.Pod) error
 	pod.Spec.InitContainers = slices.Insert(pod.Spec.InitContainers, 0, resolvInitContainer)
 
 	return nil
+}
+
+// mountResolvConf mounts the resolv.conf shared with NetBird into the containers.
+// A container that already mounts something at that path keeps its own mount, as
+// a second mount at the same path makes the pod invalid.
+func mountResolvConf(pod *corev1.Pod, containers []corev1.Container) {
+	const mountPath = "/etc/resolv.conf"
+	for i, container := range containers {
+		if slices.ContainsFunc(container.VolumeMounts, func(m corev1.VolumeMount) bool {
+			return path.Clean(m.MountPath) == mountPath
+		}) {
+			podlog.Info("Container has its own resolv.conf mount, not mounting the NetBird one",
+				"namespace", pod.Namespace, "pod", cmp.Or(pod.Name, pod.GenerateName), "container", container.Name)
+			continue
+		}
+		containers[i].VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+			Name:      "resolv-conf",
+			MountPath: mountPath,
+			SubPath:   "resolv.conf",
+		})
+	}
 }
 
 func (d *PodNetbirdInjector) legacyInjector(ctx context.Context, pod *corev1.Pod) error {

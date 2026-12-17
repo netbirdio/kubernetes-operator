@@ -294,6 +294,10 @@ func TestPodInjectorSharesResolvConf(t *testing.T) {
 	}
 }
 
+// A pod is invalid if a container has two mounts at the same path, so a
+// container that already mounts something at /etc/resolv.conf must keep its own
+// mount and not get the shared one. The check is per container: the others in
+// the pod still get the shared mount.
 func TestMountResolvConf(t *testing.T) {
 	t.Parallel()
 

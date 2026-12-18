@@ -8,7 +8,7 @@ require (
 	github.com/distribution/reference v0.6.0
 	github.com/fluxcd/cli-utils v1.5.0
 	github.com/fluxcd/pkg/runtime v0.124.0
-	github.com/go-openapi/testify/v2 v2.8.2
+	github.com/go-openapi/testify/v2 v2.9.0
 	github.com/netbirdio/kube-egress-forwarder v0.0.4
 	github.com/netbirdio/kubernetes-operator v0.0.0-00010101000000-000000000000
 	github.com/netbirdio/netbird v0.85.1

@@ -6,8 +6,10 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -55,6 +57,7 @@ func TestSidecar(t *testing.T) {
 	e.waitReady(t, setupKey)
 
 	label := "sidecar-" + rand.String(6)
+	containerLabel := "container-" + rand.String(6)
 	for _, profile := range []*nbv1alpha1.SidecarProfile{
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "sidecar", Namespace: ns},
@@ -67,9 +70,17 @@ func TestSidecar(t *testing.T) {
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "container", Namespace: ns},
 			Spec: nbv1alpha1.SidecarProfileSpec{
-				SetupKeyRef:   corev1.LocalObjectReference{Name: setupKey.Name},
-				PodSelector:   &metav1.LabelSelector{MatchLabels: map[string]string{"app": "container"}},
-				InjectionMode: nbv1alpha1.InjectionModeContainer,
+				SetupKeyRef:    corev1.LocalObjectReference{Name: setupKey.Name},
+				PodSelector:    &metav1.LabelSelector{MatchLabels: map[string]string{"app": "container"}},
+				InjectionMode:  nbv1alpha1.InjectionModeContainer,
+				ExtraDNSLabels: []string{containerLabel},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "own-resolv-conf", Namespace: ns},
+			Spec: nbv1alpha1.SidecarProfileSpec{
+				SetupKeyRef: corev1.LocalObjectReference{Name: setupKey.Name},
+				PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "own-resolv-conf"}},
 			},
 		},
 	} {
@@ -77,7 +88,21 @@ func TestSidecar(t *testing.T) {
 	}
 
 	t.Run("sidecar mode", func(t *testing.T) {
-		e.createBackend(t, ns, "sidecar")
+		// The init container reports through its termination message and always
+		// exits 0, so a failed lookup fails the assertion below instead of leaving
+		// the backend unready until it times out.
+		_, err := e.newBackendWith(t.Context(), ns, "sidecar", corev1.ServiceTypeClusterIP, backendServicePort, corev1.Container{
+			Name:  "dns-check",
+			Image: e.clientImage,
+			Command: []string{"sh", "-c", fmt.Sprintf(`for i in $(seq 40); do
+  failed=""
+  for name in %s.%s kubernetes.default.svc.cluster.local; do getent hosts "$name" || failed="$failed $name"; done
+  [ -z "$failed" ] && { echo -n ok > /dev/termination-log; exit 0; }
+  sleep 3
+done
+{ echo "did not resolve:$failed"; cat /etc/resolv.conf; } > /dev/termination-log`, label, netbirdDNSDomain)},
+		})
+		require.NoError(t, err)
 		pod := e.onlyPod(t, ns, "sidecar")
 		assert.EqualT(t, "sidecar", pod.Annotations[sidecarProfileAnnotation], "profile annotation")
 		idx := slices.IndexFunc(pod.Spec.InitContainers, func(c corev1.Container) bool { return c.Name == sidecarContainerName })
@@ -90,6 +115,13 @@ func TestSidecar(t *testing.T) {
 		assert.TrueT(t, slices.Contains(groupIDs(peer.Groups), fx.resourcesGroupID), "the pod joined the setup key's auto-group")
 		requireReachable(t, fx.laptop, fmt.Sprintf("http://%s:%d/hostname", peer.Ip, backendPort), pod.Name)
 		requireReachable(t, fx.laptop, fmt.Sprintf("http://%s.%s:%d/hostname", label, netbirdDNSDomain, backendPort), pod.Name)
+
+		idx = slices.IndexFunc(pod.Status.InitContainerStatuses, func(s corev1.ContainerStatus) bool { return s.Name == "dns-check" })
+		require.NotEqual(t, -1, idx, "no status for the dns-check init container")
+		terminated := pod.Status.InitContainerStatuses[idx].State.Terminated
+		require.NotNil(t, terminated, "the dns-check init container has not finished")
+		assert.EqualT(t, "ok", terminated.Message, "DNS in an init container")
+		e.requirePodResolves(t, pod, label)
 	})
 
 	t.Run("container mode", func(t *testing.T) {
@@ -98,6 +130,7 @@ func TestSidecar(t *testing.T) {
 		assert.EqualT(t, "container", pod.Annotations[sidecarProfileAnnotation], "profile annotation")
 		assert.TrueT(t, slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == sidecarContainerName }),
 			"no %s container was injected", sidecarContainerName)
+		e.requirePodResolves(t, pod, containerLabel)
 	})
 
 	t.Run("no matching profile", func(t *testing.T) {
@@ -108,6 +141,50 @@ func TestSidecar(t *testing.T) {
 		assert.FalseT(t, slices.ContainsFunc(containers, func(c corev1.Container) bool { return c.Name == sidecarContainerName }),
 			"a pod no profile selects was injected")
 	})
+
+	// A container may mount its own /etc/resolv.conf. Injection must leave that
+	// mount alone: a second one at the same path makes the pod invalid.
+	for _, tc := range []struct {
+		name string
+		init bool
+	}{
+		{name: "container with its own resolv.conf mount"},
+		{name: "init container with its own resolv.conf mount", init: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			own := corev1.VolumeMount{Name: "own-dns", MountPath: "/etc/resolv.conf", SubPath: "resolv.conf"}
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      sanitizeName(tc.name),
+					Namespace: ns,
+					Labels:    map[string]string{"app": "own-resolv-conf"},
+				},
+				Spec: corev1.PodSpec{
+					Volumes:    []corev1.Volume{{Name: own.Name, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+					Containers: []corev1.Container{{Name: "app", Image: agnhostImage}},
+				},
+			}
+			if tc.init {
+				pod.Spec.InitContainers = []corev1.Container{{Name: "own", Image: agnhostImage, VolumeMounts: []corev1.VolumeMount{own}}}
+			} else {
+				pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{own}
+			}
+
+			require.NoError(t, e.k8s.Create(t.Context(), pod, client.DryRunAll))
+			require.EqualT(t, "own-resolv-conf", pod.Annotations[sidecarProfileAnnotation], "profile annotation")
+
+			containers := pod.Spec.Containers
+			name := "app"
+			if tc.init {
+				containers, name = pod.Spec.InitContainers, "own"
+			}
+			idx := slices.IndexFunc(containers, func(c corev1.Container) bool { return c.Name == name })
+			require.NotEqual(t, -1, idx, "container %s is missing", name)
+			assert.Equal(t, []corev1.VolumeMount{own}, slices.DeleteFunc(containers[idx].VolumeMounts, func(m corev1.VolumeMount) bool {
+				return m.MountPath != own.MountPath
+			}), "mounts at %s", own.MountPath)
+		})
+	}
 }
 
 // onlyPod returns the single pod of a backend created by createBackend.
@@ -117,6 +194,45 @@ func (e *environment) onlyPod(t *testing.T, namespace, app string) corev1.Pod {
 	require.NoError(t, e.k8s.List(t.Context(), pods, client.InNamespace(namespace), client.MatchingLabels{"app": app}))
 	require.Len(t, pods.Items, 1, "pods of %s", app)
 	return pods.Items[0]
+}
+
+// requirePodResolves waits until the backend in the pod resolves both its own
+// NetBird name and its Service's cluster name. NetBird configures DNS from its
+// own container, so a lookup from another peer says nothing about this one.
+// agnhost's /dial makes the request from inside the backend's container.
+func (e *environment) requirePodResolves(t *testing.T, pod corev1.Pod, label string) {
+	t.Helper()
+	app := pod.Labels["app"]
+	for _, target := range []struct {
+		host string
+		port int
+	}{
+		{host: label + "." + netbirdDNSDomain, port: backendPort},
+		{host: fmt.Sprintf("%s.%s.svc.cluster.local", app, pod.Namespace), port: backendServicePort},
+	} {
+		err := eventually(t.Context(), reachTimeout, func(ctx context.Context) error {
+			body, err := e.clientset.CoreV1().Pods(pod.Namespace).ProxyGet("http", pod.Name, strconv.Itoa(backendPort), "/dial", map[string]string{
+				"host":     target.host,
+				"port":     strconv.Itoa(target.port),
+				"protocol": "http",
+				"request":  "hostname",
+			}).DoRaw(ctx)
+			if err != nil {
+				return err
+			}
+			var res struct {
+				Responses []string `json:"responses"`
+			}
+			if err := json.Unmarshal(body, &res); err != nil {
+				return fmt.Errorf("decode %q: %w", body, err)
+			}
+			if !slices.Contains(res.Responses, pod.Name) {
+				return fmt.Errorf("dialing %s from pod %s answered %s", target.host, pod.Name, body)
+			}
+			return nil
+		})
+		require.NoError(t, err, "DNS for %s in pod %s", target.host, pod.Name)
+	}
 }
 
 // waitPeerWithLabel waits for a connected peer carrying the extra DNS label. The

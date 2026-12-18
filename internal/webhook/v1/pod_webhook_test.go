@@ -235,3 +235,119 @@ var _ = Describe("Pod Webhook", func() {
 		})
 	})
 })
+
+// NetBird configures DNS by rewriting /etc/resolv.conf from inside its own
+// container. The other containers only resolve NetBird names if they mount that
+// same file instead of the one kubelet would give them.
+func TestPodInjectorSharesResolvConf(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []nbv1alpha1.InjectionMode{nbv1alpha1.InjectionModeContainer, nbv1alpha1.InjectionModeSidecar} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+
+			setupKey := &nbv1alpha1.SetupKey{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+			}
+			sidecarProfile := &nbv1alpha1.SidecarProfile{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+				Spec: nbv1alpha1.SidecarProfileSpec{
+					SetupKeyRef:   corev1.LocalObjectReference{Name: "test"},
+					InjectionMode: mode,
+				},
+			}
+			scheme := kruntime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme))
+			require.NoError(t, nbv1alpha1.AddToScheme(scheme))
+			injector := PodNetbirdInjector{
+				client:      fake.NewClientBuilder().WithScheme(scheme).WithObjects(sidecarProfile, setupKey).Build(),
+				clientImage: "netbirdio/netbird:latest",
+			}
+
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+				Spec: corev1.PodSpec{
+					InitContainers: []corev1.Container{{Name: "init-one"}, {Name: "init-two"}},
+					Containers:     []corev1.Container{{Name: "app-one"}, {Name: "app-two"}},
+				},
+			}
+			require.NoError(t, injector.Default(t.Context(), pod))
+
+			resolvConf := corev1.VolumeMount{Name: "resolv-conf", MountPath: "/etc/resolv.conf", SubPath: "resolv.conf"}
+			checked := 0
+			for _, container := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
+				// This one seeds the shared file from kubelet's resolv.conf.
+				if container.Name == "resolv-conf" {
+					continue
+				}
+				var mounts []corev1.VolumeMount
+				for _, mount := range container.VolumeMounts {
+					if mount.MountPath == resolvConf.MountPath {
+						mounts = append(mounts, mount)
+					}
+				}
+				require.Equal(t, []corev1.VolumeMount{resolvConf}, mounts, "container %s", container.Name)
+				checked++
+			}
+			require.EqualT(t, 5, checked, "netbird, two init and two app containers")
+		})
+	}
+}
+
+// A pod is invalid if a container has two mounts at the same path, so a
+// container that already mounts something at /etc/resolv.conf must keep its own
+// mount and not get the shared one. The check is per container: the others in
+// the pod still get the shared mount.
+func TestMountResolvConf(t *testing.T) {
+	t.Parallel()
+
+	shared := corev1.VolumeMount{Name: "resolv-conf", MountPath: "/etc/resolv.conf", SubPath: "resolv.conf"}
+	own := corev1.VolumeMount{Name: "own-dns", MountPath: "/etc/resolv.conf", SubPath: "resolv.conf"}
+	trailingSlash := corev1.VolumeMount{Name: "own-dns", MountPath: "/etc/resolv.conf/"}
+	other := corev1.VolumeMount{Name: "data", MountPath: "/data"}
+
+	for _, tc := range []struct {
+		name   string
+		mounts [][]corev1.VolumeMount
+		want   [][]corev1.VolumeMount
+	}{
+		{
+			name:   "no mounts",
+			mounts: [][]corev1.VolumeMount{nil},
+			want:   [][]corev1.VolumeMount{{shared}},
+		},
+		{
+			name:   "unrelated mount",
+			mounts: [][]corev1.VolumeMount{{other}},
+			want:   [][]corev1.VolumeMount{{other, shared}},
+		},
+		{
+			name:   "existing mount",
+			mounts: [][]corev1.VolumeMount{{own}},
+			want:   [][]corev1.VolumeMount{{own}},
+		},
+		{
+			name:   "existing mount with a trailing slash",
+			mounts: [][]corev1.VolumeMount{{trailingSlash}},
+			want:   [][]corev1.VolumeMount{{trailingSlash}},
+		},
+		{
+			name:   "only one of two containers has its own mount",
+			mounts: [][]corev1.VolumeMount{{own}, {other}},
+			want:   [][]corev1.VolumeMount{{own}, {other, shared}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			containers := make([]corev1.Container, len(tc.mounts))
+			for i, mounts := range tc.mounts {
+				containers[i].VolumeMounts = mounts
+			}
+			mountResolvConf(&corev1.Pod{}, containers)
+			for i, want := range tc.want {
+				require.Equal(t, want, containers[i].VolumeMounts)
+			}
+		})
+	}
+}

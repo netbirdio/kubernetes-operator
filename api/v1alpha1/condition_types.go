@@ -8,4 +8,6 @@ const (
 	ReconciledReason  = "Reconciled"
 	DependencyReason  = "Dependency"
 	ProgressingReason = "Progressing"
+	FailedReason      = "Failed"
+	ConflictReason    = "Conflict"
 )

@@ -5,6 +5,7 @@ package v1alpha1
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 // NetworkRouterSpec defines the desired state of NetworkRouter.
@@ -24,6 +25,10 @@ type NetworkRouterSpec struct {
 	// WorkloadOverride contains configuration that will override the default workload.
 	// +optional
 	WorkloadOverride *WorkloadOverride `json:"workloadOverride,omitempty"`
+
+	// PodDisruptionBudget configures the budget created for the routing peers when replicas is above 1.
+	// +optional
+	PodDisruptionBudget *PodDisruptionBudgetOverride `json:"podDisruptionBudget,omitempty"`
 }
 
 // DNSZoneReference references a Netbird DNS zone by domain name.
@@ -53,6 +58,26 @@ type WorkloadOverride struct {
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +kubebuilder:validation:Schemaless
 	PodTemplate *corev1.PodTemplateSpec `json:"podTemplate"`
+}
+
+// PodDisruptionBudgetOverride configures the routing peers' PodDisruptionBudget.
+// +kubebuilder:validation:XValidation:rule="!(has(self.maxUnavailable) && has(self.minAvailable))",message="Set at most one of maxUnavailable and minAvailable"
+type PodDisruptionBudgetOverride struct {
+	// Enabled creates the budget. Set it to false to have none.
+	// +optional
+	// +kubebuilder:default=true
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// MaxUnavailable is the number or percentage of routing peers that may be evicted at once.
+	// Defaults to 1 when neither maxUnavailable nor minAvailable is set.
+	// +optional
+	// +kubebuilder:validation:XIntOrString
+	MaxUnavailable *intstr.IntOrString `json:"maxUnavailable,omitempty"`
+
+	// MinAvailable is the number or percentage of routing peers that must stay available.
+	// +optional
+	// +kubebuilder:validation:XIntOrString
+	MinAvailable *intstr.IntOrString `json:"minAvailable,omitempty"`
 }
 
 // NetworkRouterStatus defines the observed state of NetworkRouter.

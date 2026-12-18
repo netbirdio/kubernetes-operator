@@ -446,6 +446,7 @@ _Appears in:_
 | `image` _string_ | Netbird client image. |  | Optional: \{\} <br /> |
 | `logLevel` _string_ | Log level for Netbird client. |  | Optional: \{\} <br /> |
 | `workloadOverride` _[WorkloadOverride](#workloadoverride)_ | WorkloadOverride contains configuration that will override the default workload. |  | Optional: \{\} <br /> |
+| `podDisruptionBudget` _[PodDisruptionBudgetOverride](#poddisruptionbudgetoverride)_ | PodDisruptionBudget configures the budget created for the routing peers when replicas is above 1. |  | Optional: \{\} <br /> |
 
 
 #### NetworkRouterStatus
@@ -465,6 +466,24 @@ _Appears in:_
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions holds the conditions for the NetworkRouter. |  | Optional: \{\} <br /> |
 | `routingPeerID` _string_ | RoutingPeerID is the id of the created routing peer. |  | Optional: \{\} <br /> |
 | `networkID` _string_ | NetworkID is the id of the network the routing peer was created in. |  | Optional: \{\} <br /> |
+
+
+#### PodDisruptionBudgetOverride
+
+
+
+PodDisruptionBudgetOverride configures the routing peers' PodDisruptionBudget.
+
+
+
+_Appears in:_
+- [NetworkRouterSpec](#networkrouterspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `enabled` _boolean_ | Enabled creates the budget. Set it to false to have none. | true | Optional: \{\} <br /> |
+| `maxUnavailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#intorstring-intstr-util)_ | MaxUnavailable is the number or percentage of routing peers that may be evicted at once.<br />Defaults to 1 when neither maxUnavailable nor minAvailable is set. |  | XIntOrString: \{\} <br />Optional: \{\} <br /> |
+| `minAvailable` _[IntOrString](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#intorstring-intstr-util)_ | MinAvailable is the number or percentage of routing peers that must stay available. |  | XIntOrString: \{\} <br />Optional: \{\} <br /> |
 
 
 #### SetupKey

@@ -429,17 +429,26 @@ func (r *NetworkRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, err
 	}
 
-	if replicas > 1 {
+	pdbOverride := netRouter.Spec.PodDisruptionBudget
+	pdbEnabled := pdbOverride == nil || pdbOverride.Enabled == nil || *pdbOverride.Enabled
+	if replicas > 1 && pdbEnabled {
+		pdbSpec := policyv1ac.PodDisruptionBudgetSpec().
+			WithSelector(metav1ac.LabelSelector().
+				WithMatchLabels(selectorLabels),
+			)
+		switch {
+		case pdbOverride != nil && pdbOverride.MinAvailable != nil:
+			pdbSpec.WithMinAvailable(*pdbOverride.MinAvailable)
+		case pdbOverride != nil && pdbOverride.MaxUnavailable != nil:
+			pdbSpec.WithMaxUnavailable(*pdbOverride.MaxUnavailable)
+		default:
+			pdbSpec.WithMaxUnavailable(intstr.FromInt(1))
+		}
 		pdbAC := policyv1ac.PodDisruptionBudget(fmt.Sprintf("networkrouter-%s", req.Name), req.Namespace).
 			WithOwnerReferences(ownerRef).
 			WithLabels(workloadLabels).
 			WithAnnotations(workloadAnnotations).
-			WithSpec(policyv1ac.PodDisruptionBudgetSpec().
-				WithMaxUnavailable(intstr.FromInt(1)).
-				WithSelector(metav1ac.LabelSelector().
-					WithMatchLabels(selectorLabels),
-				),
-			)
+			WithSpec(pdbSpec)
 		err = r.Client.Apply(ctx, pdbAC, client.ForceOwnership)
 		if err != nil {
 			return ctrl.Result{}, err

@@ -63,6 +63,34 @@ spec:
               logLevel:
                 description: Log level for Netbird client.
                 type: string
+              podDisruptionBudget:
+                description: PodDisruptionBudget configures the budget created for
+                  the routing peers when replicas is above 1.
+                properties:
+                  enabled:
+                    default: true
+                    description: Enabled creates the budget. Set it to false to have
+                      none.
+                    type: boolean
+                  maxUnavailable:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      MaxUnavailable is the number or percentage of routing peers that may be evicted at once.
+                      Defaults to 1 when neither maxUnavailable nor minAvailable is set.
+                    x-kubernetes-int-or-string: true
+                  minAvailable:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: MinAvailable is the number or percentage of routing
+                      peers that must stay available.
+                    x-kubernetes-int-or-string: true
+                type: object
+                x-kubernetes-validations:
+                - message: Set at most one of maxUnavailable and minAvailable
+                  rule: '!(has(self.maxUnavailable) && has(self.minAvailable))'
               workloadOverride:
                 description: WorkloadOverride contains configuration that will override
                   the default workload.

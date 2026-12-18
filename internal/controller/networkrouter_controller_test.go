@@ -12,10 +12,12 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -270,6 +272,71 @@ var _ = Describe("NetworkRouter Controller", func() {
 			Expect(netRouter.Status.RoutingPeerID).NotTo(BeEmpty())
 			return netRouter
 		}
+
+		It("applies the PodDisruptionBudget override", func() {
+			_, err := netRouterRec.Netbird.DNSZones.CreateZone(ctx, api.ZoneRequest{Name: "cluster.local", Domain: "cluster.local"})
+			Expect(err).ToNot(HaveOccurred())
+
+			netRouter := &nbv1alpha1.NetworkRouter{
+				ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace},
+				Spec: nbv1alpha1.NetworkRouterSpec{
+					DNSZoneRef: nbv1alpha1.DNSZoneReference{Name: "cluster.local"},
+				},
+			}
+			Expect(k8sClient.Create(ctx, netRouter)).To(Succeed())
+			key := client.ObjectKey{Name: fmt.Sprintf("networkrouter-%s", netRouter.Name), Namespace: nn.Namespace}
+			reconcileAll := func() {
+				for range 3 {
+					_, err := netRouterRec.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+					Expect(err).NotTo(HaveOccurred())
+					_, err = groupRec.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+					Expect(err).NotTo(HaveOccurred())
+					_, err = setupKeyRec.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+					Expect(err).NotTo(HaveOccurred())
+				}
+			}
+			setOverride := func(o *nbv1alpha1.PodDisruptionBudgetOverride) {
+				Expect(k8sClient.Get(ctx, nn, netRouter)).To(Succeed())
+				netRouter.Spec.PodDisruptionBudget = o
+				Expect(k8sClient.Update(ctx, netRouter)).To(Succeed())
+				reconcileAll()
+			}
+			pdb := func() *policyv1.PodDisruptionBudget {
+				p := &policyv1.PodDisruptionBudget{}
+				Expect(k8sClient.Get(ctx, key, p)).To(Succeed())
+				return p
+			}
+
+			reconcileAll()
+			Expect(pdb().Spec.MaxUnavailable).To(Equal(new(intstr.FromInt(1))))
+
+			setOverride(&nbv1alpha1.PodDisruptionBudgetOverride{MinAvailable: new(intstr.FromString("50%"))})
+			Expect(pdb().Spec.MinAvailable).To(Equal(new(intstr.FromString("50%"))))
+			Expect(pdb().Spec.MaxUnavailable).To(BeNil())
+
+			setOverride(&nbv1alpha1.PodDisruptionBudgetOverride{MaxUnavailable: new(intstr.FromInt(2))})
+			Expect(pdb().Spec.MaxUnavailable).To(Equal(new(intstr.FromInt(2))))
+			Expect(pdb().Spec.MinAvailable).To(BeNil())
+
+			setOverride(&nbv1alpha1.PodDisruptionBudgetOverride{Enabled: new(false)})
+			err = k8sClient.Get(ctx, key, &policyv1.PodDisruptionBudget{})
+			Expect(kerrors.IsNotFound(err)).To(BeTrue())
+		})
+
+		It("rejects maxUnavailable and minAvailable together", func() {
+			netRouter := &nbv1alpha1.NetworkRouter{
+				ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace},
+				Spec: nbv1alpha1.NetworkRouterSpec{
+					DNSZoneRef: nbv1alpha1.DNSZoneReference{Name: "cluster.local"},
+					PodDisruptionBudget: &nbv1alpha1.PodDisruptionBudgetOverride{
+						MaxUnavailable: new(intstr.FromInt(1)),
+						MinAvailable:   new(intstr.FromInt(1)),
+					},
+				},
+			}
+			err := k8sClient.Create(ctx, netRouter)
+			Expect(err).To(MatchError(ContainSubstring("Set at most one of maxUnavailable and minAvailable")))
+		})
 
 		It("does not write the network or router when nothing changed", func() {
 			createReadyNetworkRouter()

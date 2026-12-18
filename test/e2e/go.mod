@@ -7,7 +7,7 @@ replace github.com/netbirdio/kubernetes-operator => ../../
 require (
 	github.com/distribution/reference v0.6.0
 	github.com/fluxcd/cli-utils v1.5.0
-	github.com/fluxcd/pkg/runtime v0.122.0
+	github.com/fluxcd/pkg/runtime v0.124.0
 	github.com/go-openapi/testify/v2 v2.8.2
 	github.com/netbirdio/kube-egress-forwarder v0.0.4
 	github.com/netbirdio/kubernetes-operator v0.0.0-00010101000000-000000000000
@@ -62,7 +62,7 @@ require (
 	github.com/extism/go-sdk v1.7.1 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
-	github.com/fluxcd/pkg/apis/meta v1.38.0 // indirect
+	github.com/fluxcd/pkg/apis/meta v1.40.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
 	github.com/go-errors/errors v1.5.1 // indirect
 	github.com/go-gorp/gorp/v3 v3.1.0 // indirect
@@ -173,8 +173,8 @@ require (
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gotest.tools/v3 v3.5.2 // indirect
-	k8s.io/apiextensions-apiserver v0.37.2 // indirect
-	k8s.io/apiserver v0.37.2 // indirect
+	k8s.io/apiextensions-apiserver v0.37.3 // indirect
+	k8s.io/apiserver v0.37.3 // indirect
 	k8s.io/component-base v0.37.3 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect

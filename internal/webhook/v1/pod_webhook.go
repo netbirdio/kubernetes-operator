@@ -221,6 +221,11 @@ func (d *PodNetbirdInjector) Default(ctx context.Context, pod *corev1.Pod) error
 		if err != nil {
 			return err
 		}
+		// Resources are replaced and not merged with the defaults: a memory limit
+		// below the default request would otherwise make the pod invalid.
+		if sidecarProfile.Spec.ContainerOverride.Resources != nil {
+			container.Resources = *sidecarProfile.Spec.ContainerOverride.Resources.DeepCopy()
+		}
 	}
 
 	volumes := []corev1.Volume{
@@ -280,6 +285,17 @@ func (d *PodNetbirdInjector) Default(ctx context.Context, pod *corev1.Pod) error
 			{
 				Name:      "resolv-conf",
 				MountPath: "/tmp",
+			},
+		},
+		// It only copies two files. Without resources of its own, a namespace with a
+		// ResourceQuota on requests or limits would refuse every injected pod.
+		Resources: corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("10m"),
+				corev1.ResourceMemory: resource.MustParse("16Mi"),
+			},
+			Limits: corev1.ResourceList{
+				corev1.ResourceMemory: resource.MustParse("32Mi"),
 			},
 		},
 	}

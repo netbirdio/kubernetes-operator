@@ -9,3 +9,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
       - name: Lint Helm Chart
         run: helm lint ./charts/netbird-operator
+      - name: Install kubeconform
+        env:
+          KUBECONFORM_VERSION: v0.8.0
+        run: |
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+      - name: Validate rendered manifests
+        shell: bash
+        run: |
+          helm template ./charts/netbird-operator \
+            | kubeconform -strict -summary -ignore-missing-schemas

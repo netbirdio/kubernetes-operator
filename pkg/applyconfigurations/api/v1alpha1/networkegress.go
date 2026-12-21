@@ -5,8 +5,11 @@
 package v1alpha1
 
 import (
+	apiv1alpha1 "github.com/netbirdio/kubernetes-operator/api/v1alpha1"
+	internal "github.com/netbirdio/kubernetes-operator/pkg/applyconfigurations/internal"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	types "k8s.io/apimachinery/pkg/types"
+	managedfields "k8s.io/apimachinery/pkg/util/managedfields"
 	v1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
 
@@ -30,6 +33,47 @@ func NetworkEgress(name, namespace string) *NetworkEgressApplyConfiguration {
 	b.WithKind("NetworkEgress")
 	b.WithAPIVersion("netbird.io/v1alpha1")
 	return b
+}
+
+// ExtractNetworkEgressFrom extracts the applied configuration owned by fieldManager from
+// networkEgress for the specified subresource. Pass an empty string for subresource to extract
+// the main resource. Common subresources include "status", "scale", etc.
+// networkEgress must be a unmodified NetworkEgress API object that was retrieved from the Kubernetes API.
+// ExtractNetworkEgressFrom provides a way to perform a extract/modify-in-place/apply workflow.
+// Note that an extracted apply configuration will contain fewer fields than what the fieldManager previously
+// applied if another fieldManager has updated or force applied any of the previously applied fields.
+func ExtractNetworkEgressFrom(networkEgress *apiv1alpha1.NetworkEgress, fieldManager string, subresource string) (*NetworkEgressApplyConfiguration, error) {
+	b := &NetworkEgressApplyConfiguration{}
+	err := managedfields.ExtractInto(networkEgress, internal.Parser().Type("com.github.netbirdio.kubernetes-operator.api.v1alpha1.NetworkEgress"), fieldManager, b, subresource)
+	if err != nil {
+		return nil, err
+	}
+	b.WithName(networkEgress.Name)
+	b.WithNamespace(networkEgress.Namespace)
+
+	b.WithKind("NetworkEgress")
+	b.WithAPIVersion("netbird.io/v1alpha1")
+	return b, nil
+}
+
+// ExtractNetworkEgress extracts the applied configuration owned by fieldManager from
+// networkEgress. If no managedFields are found in networkEgress for fieldManager, a
+// NetworkEgressApplyConfiguration is returned with only the Name, Namespace (if applicable),
+// APIVersion and Kind populated. It is possible that no managed fields were found for because other
+// field managers have taken ownership of all the fields previously owned by fieldManager, or because
+// the fieldManager never owned fields any fields.
+// networkEgress must be a unmodified NetworkEgress API object that was retrieved from the Kubernetes API.
+// ExtractNetworkEgress provides a way to perform a extract/modify-in-place/apply workflow.
+// Note that an extracted apply configuration will contain fewer fields than what the fieldManager previously
+// applied if another fieldManager has updated or force applied any of the previously applied fields.
+func ExtractNetworkEgress(networkEgress *apiv1alpha1.NetworkEgress, fieldManager string) (*NetworkEgressApplyConfiguration, error) {
+	return ExtractNetworkEgressFrom(networkEgress, fieldManager, "")
+}
+
+// ExtractNetworkEgressStatus extracts the applied configuration owned by fieldManager from
+// networkEgress for the status subresource.
+func ExtractNetworkEgressStatus(networkEgress *apiv1alpha1.NetworkEgress, fieldManager string) (*NetworkEgressApplyConfiguration, error) {
+	return ExtractNetworkEgressFrom(networkEgress, fieldManager, "status")
 }
 
 func (b NetworkEgressApplyConfiguration) IsApplyConfiguration() {}

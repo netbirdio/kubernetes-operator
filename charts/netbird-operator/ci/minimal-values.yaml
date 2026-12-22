@@ -1,0 +1,21 @@
+# Takes the opposite branches: self-signed webhook certificates, existing
+# service account, no metrics, and one routing peer per namespace.
+webhook:
+  enableCertManager: false
+
+operator:
+  metrics:
+    enabled: false
+  serviceAccount:
+    create: false
+    name: existing
+
+ingress:
+  enabled: true
+  namespacedNetworks: true
+  router:
+    enabled: true
+    namespaces:
+      foo:
+        replicas: 1
+      bar: {}

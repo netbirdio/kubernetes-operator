@@ -236,6 +236,63 @@ var _ = Describe("Pod Webhook", func() {
 	})
 })
 
+// A strategic merge puts the entries only the override has before those of the
+// base, so the merged lists are not in the order of the base container. Each
+// entry must still come out with its own fields and nothing from the entry that
+// was at its position before.
+func TestPodInjectorContainerOverrideEnv(t *testing.T) {
+	t.Parallel()
+
+	setupKey := &nbv1alpha1.SetupKey{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+	}
+	sidecarProfile := &nbv1alpha1.SidecarProfile{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+		Spec: nbv1alpha1.SidecarProfileSpec{
+			SetupKeyRef:   corev1.LocalObjectReference{Name: "test"},
+			InjectionMode: nbv1alpha1.InjectionModeSidecar,
+			ContainerOverride: &nbv1alpha1.ContainerOverride{
+				Env: []corev1.EnvVar{
+					{Name: "NB_LOG_LEVEL", Value: "debug"},
+					{Name: "NB_LOG_FILE", Value: "/dev/stderr"},
+				},
+			},
+		},
+	}
+	scheme := kruntime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, nbv1alpha1.AddToScheme(scheme))
+	injector := PodNetbirdInjector{
+		client:        fake.NewClientBuilder().WithScheme(scheme).WithObjects(sidecarProfile, setupKey).Build(),
+		managementURL: "https://api.netbird.io",
+		clientImage:   "netbirdio/netbird:latest",
+	}
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{{Name: "app"}},
+		},
+	}
+	require.NoError(t, injector.Default(t.Context(), pod))
+
+	container := pod.Spec.InitContainers[1]
+	require.EqualT(t, "netbird", container.Name)
+	env := map[string]corev1.EnvVar{}
+	for _, e := range container.Env {
+		// The API server refuses an env var with both.
+		require.False(t, e.Value != "" && e.ValueFrom != nil, "env var %s has a value and a valueFrom", e.Name)
+		env[e.Name] = e
+	}
+	require.Len(t, env, len(container.Env), "an env var is listed twice")
+	require.EqualT(t, "debug", env["NB_LOG_LEVEL"].Value, "added by the override")
+	require.EqualT(t, "/dev/stderr", env["NB_LOG_FILE"].Value, "changed by the override")
+	require.EqualT(t, "https://api.netbird.io", env["NB_MANAGEMENT_URL"].Value, "left as it was")
+	require.NotNil(t, env["NB_SETUP_KEY"].ValueFrom)
+	require.Empty(t, env["NB_SETUP_KEY"].Value)
+	require.Len(t, container.VolumeMounts, 5)
+}
+
 // NetBird configures DNS by rewriting /etc/resolv.conf from inside its own
 // container. The other containers only resolve NetBird names if they mount that
 // same file instead of the one kubelet would give them.

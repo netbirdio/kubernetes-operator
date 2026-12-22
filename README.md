@@ -11,6 +11,8 @@ The NetBird Kubernetes Operator automates the provisioning of NetBird network ac
 
 ## Getting Started
 
+New to the operator? Read the [introduction](docs/introduction.md).
+
 For full setup instructions, see the [Getting Started](https://docs.netbird.io/manage/integrations/kubernetes) documentation.
 
 Once your secret is configured, install the operator with Helm.

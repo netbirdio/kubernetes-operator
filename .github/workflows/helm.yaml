@@ -18,5 +18,8 @@ jobs:
       - name: Validate rendered manifests
         shell: bash
         run: |
-          helm template ./charts/netbird-operator \
-            | kubeconform -strict -summary -ignore-missing-schemas
+          for values in ./charts/netbird-operator/values.yaml ./charts/netbird-operator/ci/*.yaml; do
+            echo "Validating with ${values}"
+            helm template ./charts/netbird-operator -f "${values}" \
+              | kubeconform -strict -summary -ignore-missing-schemas
+          done

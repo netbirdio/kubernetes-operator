@@ -1,0 +1,74 @@
+# Turns on the optional parts of the chart so CI renders and validates them.
+managementURL: https://netbird.example.com
+routingClientImage: netbirdio/netbird:latest
+kubeAPIProxyImage: ghcr.io/netbirdio/netbird-kubeapi-proxy:latest
+
+webhook:
+  certManagerPrivateKey:
+    algorithm: ECDSA
+    size: 256
+  namespaceSelectors:
+    - key: foo
+      operator: In
+      values: [bar]
+  objectSelector:
+    matchLabels:
+      foo: bar
+    matchExpressions:
+      - key: foo
+        operator: Exists
+
+operator:
+  imagePullSecrets:
+    - name: regcred
+  serviceAccount:
+    annotations:
+      foo: bar
+  podAnnotations:
+    foo: bar
+  podLabels:
+    foo: bar
+  resources:
+    requests:
+      cpu: 100m
+  volumes:
+    - name: extra
+      emptyDir: {}
+  volumeMounts:
+    - name: extra
+      mountPath: /extra
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations:
+    - key: foo
+      operator: Exists
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/os
+                operator: In
+                values: [linux]
+
+gatewayAPI:
+  enabled: true
+
+general:
+  labels:
+    team: platform
+
+ingress:
+  enabled: true
+  allowAutomaticPolicyCreation: true
+  router:
+    enabled: true
+    replicas: 2
+  policies:
+    default:
+      name: Default
+      description: Default policy
+      sourceGroups: [All]
+      protocols: [tcp]
+      ports: [80]
+      bidirectional: true

@@ -65,6 +65,11 @@ func TestSidecar(t *testing.T) {
 				SetupKeyRef:    corev1.LocalObjectReference{Name: setupKey.Name},
 				PodSelector:    &metav1.LabelSelector{MatchLabels: map[string]string{"app": "sidecar"}},
 				ExtraDNSLabels: []string{label},
+				// An env var the sidecar does not have by default: the merge puts it
+				// first, and it must not take over fields of the var it displaces.
+				ContainerOverride: &nbv1alpha1.ContainerOverride{
+					Env: []corev1.EnvVar{{Name: "NB_LOG_LEVEL", Value: "debug"}},
+				},
 			},
 		},
 		{
@@ -110,6 +115,9 @@ done
 		require.NotNil(t, pod.Spec.InitContainers[idx].RestartPolicy, "the sidecar has no restart policy")
 		assert.EqualT(t, corev1.ContainerRestartPolicyAlways, *pod.Spec.InitContainers[idx].RestartPolicy,
 			"a native sidecar restarts always")
+		assert.TrueT(t, slices.ContainsFunc(pod.Spec.InitContainers[idx].Env, func(e corev1.EnvVar) bool {
+			return e.Name == "NB_LOG_LEVEL" && e.Value == "debug" && e.ValueFrom == nil
+		}), "the env var of the profile's override: %v", pod.Spec.InitContainers[idx].Env)
 
 		peer := e.waitPeerWithLabel(t, label)
 		assert.TrueT(t, slices.Contains(groupIDs(peer.Groups), fx.resourcesGroupID), "the pod joined the setup key's auto-group")

@@ -213,6 +213,10 @@ func (d *PodNetbirdInjector) Default(ctx context.Context, pod *corev1.Pod) error
 		if err != nil {
 			return err
 		}
+		// Decode into a fresh value: encoding/json reuses existing slice elements, so
+		// decoding into the base container would leak fields between list entries the
+		// merge reordered, such as a valueFrom into an env var the override added.
+		container = corev1.Container{}
 		err = json.Unmarshal(mergedJSON, &container)
 		if err != nil {
 			return err

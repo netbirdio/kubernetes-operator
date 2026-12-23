@@ -14,7 +14,9 @@ spec:
     singular: nbpolicy
   scope: Cluster
   versions:
-  - name: v1
+  - deprecated: true
+    deprecationWarning: netbird.io/v1 NBPolicy is deprecated
+    name: v1
     schema:
       openAPIV3Schema:
         description: NBPolicy is the Schema for the nbpolicies API.

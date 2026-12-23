@@ -69,6 +69,7 @@ func withoutConditionTimes(conditions []NBCondition) []NBCondition {
 	return ret
 }
 
+// +kubebuilder:deprecatedversion:warning="netbird.io/v1 NBPolicy is deprecated"
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster

@@ -14,7 +14,9 @@ spec:
     singular: nbroutingpeer
   scope: Namespaced
   versions:
-  - name: v1
+  - deprecated: true
+    deprecationWarning: netbird.io/v1 NBRoutingPeer is deprecated; use NetworkRouter
+    name: v1
     schema:
       openAPIV3Schema:
         description: NBRoutingPeer is the Schema for the nbroutingpeers API.

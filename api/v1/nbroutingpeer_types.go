@@ -51,6 +51,7 @@ func (a NBRoutingPeerStatus) Equal(b NBRoutingPeerStatus) bool {
 		util.Equivalent(a.Conditions, b.Conditions)
 }
 
+// +kubebuilder:deprecatedversion:warning="netbird.io/v1 NBRoutingPeer is deprecated; use NetworkRouter"
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 

@@ -135,7 +135,7 @@ var _ = Describe("NetworkResource Controller", func() {
 						Name:      netRouter.Name,
 						Namespace: netRouter.Namespace,
 					},
-					ServiceRef: corev1.LocalObjectReference{
+					ServiceRef: nbv1alpha1.ServiceReference{
 						Name: svc.Name,
 					},
 				},

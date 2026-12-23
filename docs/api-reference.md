@@ -383,7 +383,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `networkRouterRef` _[CrossNamespaceReference](#crossnamespacereference)_ | NetworkRouterRef is a reference to the network and router where the resource will be created. |  |  |
-| `serviceRef` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | ServiceRef is a reference to the service to expose in the Network. |  |  |
+| `serviceRef` _[ServiceReference](#servicereference)_ | ServiceRef is a reference to the service to expose in the Network. |  |  |
 | `groups` _[GroupReference](#groupreference) array_ | Groups are references to groups that the resource will be a part of. |  | Optional: \{\} <br /> |
 
 
@@ -465,6 +465,41 @@ _Appears in:_
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#condition-v1-meta) array_ | Conditions holds the conditions for the NetworkRouter. |  | Optional: \{\} <br /> |
 | `routingPeerID` _string_ | RoutingPeerID is the id of the created routing peer. |  | Optional: \{\} <br /> |
 | `networkID` _string_ | NetworkID is the id of the network the routing peer was created in. |  | Optional: \{\} <br /> |
+
+
+#### ServiceAddressType
+
+_Underlying type:_ _string_
+
+ServiceAddressType is the kind of Service address that is exposed in the Network.
+
+_Validation:_
+- Enum: [ClusterIP LoadBalancer]
+
+_Appears in:_
+- [ServiceReference](#servicereference)
+
+| Field | Description |
+| --- | --- |
+| `ClusterIP` | ServiceAddressTypeClusterIP exposes the ClusterIP of the Service.<br /> |
+| `LoadBalancer` | ServiceAddressTypeLoadBalancer exposes the load balancer IP of the Service.<br /> |
+
+
+#### ServiceReference
+
+
+
+ServiceReference is a reference to a Service in the same namespace.
+
+
+
+_Appears in:_
+- [NetworkResourceSpec](#networkresourcespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the referent.<br />This field is effectively required, but due to backwards compatibility is<br />allowed to be empty. |  | Optional: \{\} <br /> |
+| `addressType` _[ServiceAddressType](#serviceaddresstype)_ | AddressType is the address of the Service to expose. ClusterIP is used when it is not set.<br />LoadBalancer uses the first IP in the load balancer status of the Service, which has to be<br />reachable from the routing peers. Load balancers that only have a hostname are not supported. |  | Enum: [ClusterIP LoadBalancer] <br />Optional: \{\} <br /> |
 
 
 #### SetupKey

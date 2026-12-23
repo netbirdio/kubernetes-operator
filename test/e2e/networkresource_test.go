@@ -49,7 +49,7 @@ func TestNetworkResource(t *testing.T) {
 		},
 		Spec: nbv1alpha1.NetworkResourceSpec{
 			NetworkRouterRef: nbv1alpha1.CrossNamespaceReference{Name: router.Name, Namespace: ns},
-			ServiceRef:       corev1.LocalObjectReference{Name: svc.Name},
+			ServiceRef:       nbv1alpha1.ServiceReference{Name: svc.Name},
 			Groups:           []nbv1alpha1.GroupReference{{Name: new(resourcesGroup)}},
 		},
 	}
@@ -243,7 +243,7 @@ func resourceFor(ns string, router *nbv1alpha1.NetworkRouter, svc *corev1.Servic
 		},
 		Spec: nbv1alpha1.NetworkResourceSpec{
 			NetworkRouterRef: nbv1alpha1.CrossNamespaceReference{Name: router.Name, Namespace: ns},
-			ServiceRef:       corev1.LocalObjectReference{Name: svc.Name},
+			ServiceRef:       nbv1alpha1.ServiceReference{Name: svc.Name},
 			Groups:           []nbv1alpha1.GroupReference{{Name: new(resourcesGroup)}},
 		},
 	}

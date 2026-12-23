@@ -290,7 +290,7 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: com.github.netbirdio.kubernetes-operator.api.v1alpha1.CrossNamespaceReference
     - name: serviceRef
       type:
-        namedType: io.k8s.api.core.v1.LocalObjectReference
+        namedType: com.github.netbirdio.kubernetes-operator.api.v1alpha1.ServiceReference
 - name: com.github.netbirdio.kubernetes-operator.api.v1alpha1.NetworkResourceStatus
   map:
     fields:
@@ -372,6 +372,18 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: routingPeerID
       type:
         scalar: string
+- name: com.github.netbirdio.kubernetes-operator.api.v1alpha1.ServiceAddressType
+  scalar: string
+- name: com.github.netbirdio.kubernetes-operator.api.v1alpha1.ServiceReference
+  map:
+    fields:
+    - name: addressType
+      type:
+        namedType: com.github.netbirdio.kubernetes-operator.api.v1alpha1.ServiceAddressType
+    - name: name
+      type:
+        scalar: string
+      default: ""
 - name: com.github.netbirdio.kubernetes-operator.api.v1alpha1.SetupKey
   map:
     fields:

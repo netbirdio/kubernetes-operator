@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/go-openapi/testify/v2/require"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -40,7 +39,7 @@ func TestNetworkDrift(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: ns},
 		Spec: nbv1alpha1.NetworkResourceSpec{
 			NetworkRouterRef: nbv1alpha1.CrossNamespaceReference{Name: router.Name, Namespace: ns},
-			ServiceRef:       corev1.LocalObjectReference{Name: svc.Name},
+			ServiceRef:       nbv1alpha1.ServiceReference{Name: svc.Name},
 			Groups:           []nbv1alpha1.GroupReference{{Name: new(resourcesGroup)}},
 		},
 	}

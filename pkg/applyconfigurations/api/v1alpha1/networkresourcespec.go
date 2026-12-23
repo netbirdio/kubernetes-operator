@@ -4,10 +4,6 @@
 
 package v1alpha1
 
-import (
-	v1 "k8s.io/api/core/v1"
-)
-
 // NetworkResourceSpecApplyConfiguration represents a declarative configuration of the NetworkResourceSpec type for use
 // with apply.
 //
@@ -16,7 +12,7 @@ type NetworkResourceSpecApplyConfiguration struct {
 	// NetworkRouterRef is a reference to the network and router where the resource will be created.
 	NetworkRouterRef *CrossNamespaceReferenceApplyConfiguration `json:"networkRouterRef,omitempty"`
 	// ServiceRef is a reference to the service to expose in the Network.
-	ServiceRef *v1.LocalObjectReference `json:"serviceRef,omitempty"`
+	ServiceRef *ServiceReferenceApplyConfiguration `json:"serviceRef,omitempty"`
 	// Groups are references to groups that the resource will be a part of.
 	Groups []GroupReferenceApplyConfiguration `json:"groups,omitempty"`
 }
@@ -38,8 +34,8 @@ func (b *NetworkResourceSpecApplyConfiguration) WithNetworkRouterRef(value *Cros
 // WithServiceRef sets the ServiceRef field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the ServiceRef field is set to the value of the last call.
-func (b *NetworkResourceSpecApplyConfiguration) WithServiceRef(value v1.LocalObjectReference) *NetworkResourceSpecApplyConfiguration {
-	b.ServiceRef = &value
+func (b *NetworkResourceSpecApplyConfiguration) WithServiceRef(value *ServiceReferenceApplyConfiguration) *NetworkResourceSpecApplyConfiguration {
+	b.ServiceRef = value
 	return b
 }
 

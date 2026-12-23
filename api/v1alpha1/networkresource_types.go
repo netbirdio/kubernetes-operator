@@ -3,9 +3,35 @@
 package v1alpha1
 
 import (
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+// ServiceAddressType is the kind of Service address that is exposed in the Network.
+// +kubebuilder:validation:Enum=ClusterIP;LoadBalancer
+type ServiceAddressType string
+
+const (
+	// ServiceAddressTypeClusterIP exposes the ClusterIP of the Service.
+	ServiceAddressTypeClusterIP ServiceAddressType = "ClusterIP"
+	// ServiceAddressTypeLoadBalancer exposes the load balancer IP of the Service.
+	ServiceAddressTypeLoadBalancer ServiceAddressType = "LoadBalancer"
+)
+
+// ServiceReference is a reference to a Service in the same namespace.
+type ServiceReference struct {
+	// Name of the referent.
+	// This field is effectively required, but due to backwards compatibility is
+	// allowed to be empty.
+	// +optional
+	// +kubebuilder:default=""
+	Name string `json:"name,omitempty"`
+
+	// AddressType is the address of the Service to expose. ClusterIP is used when it is not set.
+	// LoadBalancer uses the first IP in the load balancer status of the Service, which has to be
+	// reachable from the routing peers. Load balancers that only have a hostname are not supported.
+	// +optional
+	AddressType ServiceAddressType `json:"addressType,omitempty"`
+}
 
 // NetworkResourceSpec defines the desired state of NetworkResource.
 type NetworkResourceSpec struct {
@@ -14,7 +40,7 @@ type NetworkResourceSpec struct {
 	NetworkRouterRef CrossNamespaceReference `json:"networkRouterRef"`
 
 	// ServiceRef is a reference to the service to expose in the Network.
-	ServiceRef corev1.LocalObjectReference `json:"serviceRef"`
+	ServiceRef ServiceReference `json:"serviceRef"`
 
 	// Groups are references to groups that the resource will be a part of.
 	// +optional

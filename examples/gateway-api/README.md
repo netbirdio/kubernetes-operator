@@ -5,7 +5,7 @@ This example walks you through how to setup a Netbird Gateway API and expose Ngi
 Build image locally and load it into Kind.
 ```shell
 make build-image
-kind load docker-image ghcr.io/netbirdio/kubernetes-operator:dev
+kind load docker-image ghcr.io/netbirdio/netbird-operator:dev
 ```
 
 Install the Gateway API CRDs.
@@ -24,7 +24,7 @@ kubectl -n netbird create secret generic netbird-mgmt-api-key --from-literal NB_
 Install the Kubernetes Operator. Make sure to use the customized values to enable Gateway API support. This assumes you have already created a secret containing a Netbird API key.
 
 ```shell
-helm upgrade --install --create-namespace -f ./examples/gateway-api/values.yaml -n netbird netbird-operator ./helm/kubernetes-operator
+helm upgrade --install --create-namespace -f ./examples/gateway-api/values.yaml -n netbird netbird-operator ./charts/netbird-operator
 ```
 
 Create the gateway along with the routing peer. This will deploy Netbird clients that route traffic into the cluster.

@@ -32,3 +32,5 @@ helm upgrade --install --create-namespace -n netbird netbird-operator oci://ghcr
 | [NetworkEgress](docs/api-reference.md#networkegress) | `netbird.io/v1alpha1` |
 | [SidecarProfile](docs/api-reference.md#sidecarprofile) | `netbird.io/v1alpha1` |
 | [ClusterProxy](docs/api-reference.md#clusterproxy) | `netbird.io/v1alpha1` |
+
+> **Deprecated API:** The `netbird.io/v1` API (`NBSetupKey`, `NBGroup`, `NBRoutingPeer`, `NBResource`, `NBPolicy`) is deprecated. Move to `netbird.io/v1alpha1` as early as possible.

@@ -123,7 +123,7 @@ func main() {
 	flag.StringVar(&webhookCertPath, "webhook-cert-path", "", "The directory that contains the webhook certificate.")
 	flag.StringVar(&webhookCertName, "webhook-cert-name", "tls.crt", "The name of the webhook certificate file.")
 	flag.StringVar(&webhookCertKey, "webhook-cert-key", "tls.key", "The name of the webhook key file.")
-	flag.IntVar(&webhookPort, "webhook-port", webhook.DefaultPort, "The port the webhook server listens on.")
+	bindWebhookPortFlag(flag.CommandLine, &webhookPort)
 	flag.BoolVar(&enableWebhooks, "enable-webhooks", true, "If set, enable Mutating and Validating webhooks.")
 	opts := zap.Options{
 		Development: true,
@@ -183,7 +183,7 @@ func main() {
 		setupLog.Error(err, "Failed to initialize webhook certificate watcher")
 		os.Exit(1)
 	}
-	webhookServer := webhook.NewServer(webhook.Options{Port: webhookPort, TLSOpts: []TLSOption{tlsOpt}})
+	webhookServer := newWebhookServer(webhookPort, tlsOpt)
 
 	// Setup controller manager.
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -412,4 +412,14 @@ func getRuntimeNamespace(runtimeNamespace string) (string, error) {
 		return "", fmt.Errorf("error reading namespace file: %w", err)
 	}
 	return string(b), nil
+}
+
+// bindWebhookPortFlag registers the flag for the port the webhook server listens on.
+func bindWebhookPortFlag(fs *flag.FlagSet, port *int) {
+	fs.IntVar(port, "webhook-port", webhook.DefaultPort, "The port the webhook server listens on.")
+}
+
+// newWebhookServer returns a webhook server listening on the given port.
+func newWebhookServer(port int, tlsOpts ...func(*tls.Config)) webhook.Server {
+	return webhook.NewServer(webhook.Options{Port: port, TLSOpts: tlsOpts})
 }

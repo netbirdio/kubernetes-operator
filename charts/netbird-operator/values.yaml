@@ -1,3 +1,8 @@
+# This is to override the chart name.
+nameOverride: ""
+# This is to override the full name used for the created resources.
+fullnameOverride: ""
+
 clusterSecretsPermissions:
   # Required for NBSetupKey validation
   # Required for Ingress functionality to create and validate secrets for routing peers
@@ -59,9 +64,6 @@ operator:
 
   # This is for the secretes for pulling an image from a private repository more information can be found here: https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
   imagePullSecrets: []
-  # This is to override the chart name.
-  nameOverride: ""
-  fullnameOverride: ""
 
   #This section builds out the service account more information can be found here: https://kubernetes.io/docs/concepts/security/service-accounts/
   serviceAccount:
@@ -92,14 +94,6 @@ operator:
     runAsNonRoot: true
     seccompProfile:
       type: RuntimeDefault
-
-
-  # This is for setting up a service more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/
-  service:
-    # This sets the service type more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types
-    type: ClusterIP
-    # This sets the ports more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/#field-spec-ports
-    port: 9443
 
   resources: {}
     # limits:

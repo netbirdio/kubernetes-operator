@@ -14,7 +14,9 @@ spec:
     singular: nbresource
   scope: Namespaced
   versions:
-  - name: v1
+  - deprecated: true
+    deprecationWarning: netbird.io/v1 NBResource is deprecated; use NetworkResource
+    name: v1
     schema:
       openAPIV3Schema:
         description: NBResource is the Schema for the nbresources API.

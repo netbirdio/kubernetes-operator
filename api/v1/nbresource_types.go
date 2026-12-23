@@ -79,6 +79,7 @@ func (a NBResourceStatus) Equal(b NBResourceStatus) bool {
 		maps.Equal(a.PolicyNameMapping, b.PolicyNameMapping)
 }
 
+// +kubebuilder:deprecatedversion:warning="netbird.io/v1 NBResource is deprecated; use NetworkResource"
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 

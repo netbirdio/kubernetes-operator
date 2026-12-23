@@ -62,6 +62,9 @@ spec:
           {{- if .Values.netbirdAPI.keyFromSecret }}
           - --netbird-api-key=$(NB_API_KEY)
           {{- end }}
+          {{- if not (kindIs "invalid" .Values.netbirdAPI.timeoutSeconds) }}
+          - --netbird-api-timeout-seconds={{ int .Values.netbirdAPI.timeoutSeconds }}
+          {{- end }}
           {{- if .Values.ingress.allowAutomaticPolicyCreation }}
           - --allow-automatic-policy-creation
           {{- end }}

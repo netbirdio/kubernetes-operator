@@ -9,11 +9,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
@@ -69,6 +71,7 @@ func main() {
 		allowAutomaticPolicyCreation bool
 		defaultLabels                string
 		gatewayAPIEnabled            bool
+		netbirdAPITimeoutSeconds     int
 	)
 	flag.StringVar(&runtimeNamespace, "runtime-namespace", "", "Namespace the controller is running in")
 	flag.StringVar(&managementURL, "netbird-management-url", "https://api.netbird.io", "Management service URL")
@@ -88,6 +91,12 @@ func main() {
 	)
 	flag.StringVar(&clusterDNS, "cluster-dns", "svc.cluster.local", "Cluster DNS name")
 	flag.StringVar(&netbirdAPIKey, "netbird-api-key", "", "API key for NetBird API operations")
+	flag.IntVar(
+		&netbirdAPITimeoutSeconds,
+		"netbird-api-timeout-seconds",
+		30,
+		"Timeout in seconds for each NetBird API request, 0 disables it",
+	)
 	flag.BoolVar(
 		&allowAutomaticPolicyCreation,
 		"allow-automatic-policy-creation",
@@ -130,6 +139,11 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	if netbirdAPITimeoutSeconds < 0 {
+		setupLog.Error(nil, "netbird-api-timeout-seconds must not be negative", "value", netbirdAPITimeoutSeconds)
+		os.Exit(1)
+	}
 
 	_, err := url.Parse(managementURL)
 	if err != nil {
@@ -219,11 +233,7 @@ func main() {
 	}
 
 	if len(netbirdAPIKey) > 0 {
-		nbClient := netbird.NewWithOptions(
-			netbird.WithManagementURL(managementURL),
-			netbird.WithBearerToken(netbirdAPIKey),
-			netbird.WithUserAgent(fmt.Sprintf("netbird-operator/%s (%s/%s)", version.BuildVersion(), runtime.GOOS, runtime.GOARCH)),
-		)
+		nbClient := newNetbirdClient(managementURL, netbirdAPIKey, time.Duration(netbirdAPITimeoutSeconds)*time.Second)
 
 		if err = (&controller.NBRoutingPeerReconciler{
 			Client:             mgr.GetClient(),
@@ -410,4 +420,13 @@ func getRuntimeNamespace(runtimeNamespace string) (string, error) {
 		return "", fmt.Errorf("error reading namespace file: %w", err)
 	}
 	return string(b), nil
+}
+
+func newNetbirdClient(managementURL, apiKey string, timeout time.Duration) *netbird.Client {
+	return netbird.NewWithOptions(
+		netbird.WithManagementURL(managementURL),
+		netbird.WithBearerToken(apiKey),
+		netbird.WithUserAgent(fmt.Sprintf("netbird-operator/%s (%s/%s)", version.BuildVersion(), runtime.GOOS, runtime.GOARCH)),
+		netbird.WithHttpClient(&http.Client{Timeout: timeout}),
+	)
 }

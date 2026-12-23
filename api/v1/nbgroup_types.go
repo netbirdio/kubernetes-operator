@@ -28,6 +28,7 @@ func (a NBGroupStatus) Equal(b NBGroupStatus) bool {
 	return (a.GroupID == b.GroupID || (a.GroupID != nil && b.GroupID != nil && *a.GroupID == *b.GroupID)) && util.Equivalent(a.Conditions, b.Conditions)
 }
 
+// +kubebuilder:deprecatedversion:warning="netbird.io/v1 NBGroup is deprecated; use Group"
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 

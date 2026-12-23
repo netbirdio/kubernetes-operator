@@ -14,7 +14,9 @@ spec:
     singular: nbsetupkey
   scope: Namespaced
   versions:
-  - name: v1
+  - deprecated: true
+    deprecationWarning: netbird.io/v1 NBSetupKey is deprecated; use SetupKey and SidecarProfile
+    name: v1
     schema:
       openAPIV3Schema:
         description: NBSetupKey is the Schema for the nbsetupkeys API.

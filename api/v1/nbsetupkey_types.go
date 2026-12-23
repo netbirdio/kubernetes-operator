@@ -84,6 +84,7 @@ func NBConditionFalse(reason, msg string) []NBCondition {
 	}
 }
 
+// +kubebuilder:deprecatedversion:warning="netbird.io/v1 NBSetupKey is deprecated; use SetupKey and SidecarProfile"
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 

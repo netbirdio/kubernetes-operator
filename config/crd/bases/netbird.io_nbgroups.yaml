@@ -14,7 +14,9 @@ spec:
     singular: nbgroup
   scope: Namespaced
   versions:
-  - name: v1
+  - deprecated: true
+    deprecationWarning: netbird.io/v1 NBGroup is deprecated; use Group
+    name: v1
     schema:
       openAPIV3Schema:
         description: NBGroup is the Schema for the nbgroups API.

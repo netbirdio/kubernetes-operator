@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -47,6 +48,9 @@ const (
 	// The node image has to match the Kind version in go.mod, which is why these
 	// images carry it in their tag.
 	defaultKindNodeImage = "ghcr.io/spegel-org/test-images/kind-node:v0.32.0-v1.37.0"
+	// The images above are only built for amd64, so arm64 machines use the
+	// upstream image of the same Kubernetes version.
+	defaultKindNodeImageARM64 = "kindest/node:v1.37.0"
 
 	// Kind reads the network to create nodes on from this variable, and only
 	// from this variable.
@@ -156,6 +160,9 @@ func (e *environment) createCluster() error {
 	nodeImage := os.Getenv(envKindNodeImage)
 	if nodeImage == "" {
 		nodeImage = defaultKindNodeImage
+		if runtime.GOARCH == "arm64" {
+			nodeImage = defaultKindNodeImageARM64
+		}
 	}
 	e.kubeconfig = filepath.Join(e.workDir, "kubeconfig")
 	e.kind = cluster.NewProvider()

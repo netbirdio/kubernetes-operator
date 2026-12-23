@@ -18,7 +18,8 @@
 // Environment knobs:
 //
 //	IMG_REF                 the operator image under test, set by make test-e2e
-//	NB_E2E_KIND_NODE_IMAGE  the Kind node image, which picks the Kubernetes version
+//	NB_E2E_KIND_NODE_IMAGE  the Kind node image, which picks the Kubernetes version;
+//	                        the default depends on the machine's architecture
 //	NB_E2E_SKIP_UPGRADE     install the local chart directly instead of upgrading
 //	                        to it from the latest published one
 //	NB_E2E_KEEP             leave the cluster and the deployment running; set

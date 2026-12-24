@@ -98,17 +98,23 @@ spec:
                 description: ServiceRef is a reference to the service to expose in
                   the Network.
                 properties:
+                  addressType:
+                    description: |-
+                      AddressType is the address of the Service to expose. ClusterIP is used when it is not set.
+                      LoadBalancer uses the first IP in the load balancer status of the Service, which has to be
+                      reachable from the routing peers. Load balancers that only have a hostname are not supported.
+                    enum:
+                    - ClusterIP
+                    - LoadBalancer
+                    type: string
                   name:
                     default: ""
                     description: |-
                       Name of the referent.
                       This field is effectively required, but due to backwards compatibility is
-                      allowed to be empty. Instances of this type with an empty value here are
-                      almost certainly wrong.
-                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                      allowed to be empty.
                     type: string
                 type: object
-                x-kubernetes-map-type: atomic
             required:
             - networkRouterRef
             - serviceRef

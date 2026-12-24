@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -71,16 +72,9 @@ func (r *NetworkResourceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 		return ctrl.Result{}, err
 	}
-	if svc.Spec.Type == corev1.ServiceTypeExternalName {
-		conditions.MarkFalse(netResource, nbv1alpha1.ReadyCondition, nbv1alpha1.DependencyReason, "Referenced Service is of type ExternalName and has no ClusterIP.")
-		err = sp.Patch(ctx, netResource)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{}, nil
-	}
-	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == corev1.ClusterIPNone {
-		conditions.MarkFalse(netResource, nbv1alpha1.ReadyCondition, nbv1alpha1.DependencyReason, "Referenced Service does not have a ClusterIP set.")
+	addr, reason := serviceAddress(svc, netResource.Spec.ServiceRef.AddressType)
+	if reason != "" {
+		conditions.MarkFalse(netResource, nbv1alpha1.ReadyCondition, nbv1alpha1.DependencyReason, "%s", reason)
 		err = sp.Patch(ctx, netResource)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -126,7 +120,7 @@ func (r *NetworkResourceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		netReq := api.NetworkResourceRequest{
 			Name:        string(netResource.UID),
 			Description: new(svc.Name + "/" + svc.Namespace),
-			Address:     svc.Spec.ClusterIP,
+			Address:     addr,
 			Enabled:     true,
 			Groups:      groupIDs,
 		}
@@ -173,10 +167,10 @@ func (r *NetworkResourceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	recordID, err := func() (string, error) {
 		dnsReq := api.DNSRecordRequest{
-			Content: svc.Spec.ClusterIP,
+			Content: addr,
 			Name:    strings.Join([]string{svc.Name, svc.Namespace, zone.Name}, "."),
 			Ttl:     int(5 * time.Minute / time.Second),
-			Type:    api.DNSRecordTypeA,
+			Type:    dnsRecordType(addr),
 		}
 		if netResource.Status.DNSZoneID != "" && netResource.Status.DNSRecordID != "" {
 			recordResp, err := r.Netbird.DNSZones.UpdateRecord(ctx, netResource.Status.DNSZoneID, netResource.Status.DNSRecordID, dnsReq)
@@ -205,6 +199,43 @@ func (r *NetworkResourceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+// serviceAddress returns the IP of the Service to expose, or the reason why it
+// has none for the address type.
+func serviceAddress(svc *corev1.Service, addressType nbv1alpha1.ServiceAddressType) (addr, reason string) {
+	if addressType == nbv1alpha1.ServiceAddressTypeLoadBalancer {
+		if svc.Spec.Type != corev1.ServiceTypeLoadBalancer {
+			return "", "Referenced Service is not of type LoadBalancer."
+		}
+		hasHostname := false
+		for _, ingress := range svc.Status.LoadBalancer.Ingress {
+			if ingress.IP != "" {
+				return ingress.IP, ""
+			}
+			hasHostname = hasHostname || ingress.Hostname != ""
+		}
+		if hasHostname {
+			return "", "Referenced Service has a load balancer with only a hostname, which is not supported."
+		}
+		return "", "Referenced Service does not have a load balancer IP yet."
+	}
+
+	if svc.Spec.Type == corev1.ServiceTypeExternalName {
+		return "", "Referenced Service is of type ExternalName and has no ClusterIP."
+	}
+	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == corev1.ClusterIPNone {
+		return "", "Referenced Service does not have a ClusterIP set."
+	}
+	return svc.Spec.ClusterIP, ""
+}
+
+// dnsRecordType returns the type of the DNS record that points at the IP.
+func dnsRecordType(addr string) api.DNSRecordType {
+	if ip, err := netip.ParseAddr(addr); err == nil && ip.Is6() {
+		return api.DNSRecordTypeAAAA
+	}
+	return api.DNSRecordTypeA
 }
 
 func (r *NetworkResourceReconciler) reconcileDelete(ctx context.Context, sp *patch.SerialPatcher, netResource *nbv1alpha1.NetworkResource) (ctrl.Result, error) {

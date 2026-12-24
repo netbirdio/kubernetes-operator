@@ -95,7 +95,7 @@ func (r *TCPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				WithSpec(
 					nbv1alpha1ac.NetworkResourceSpec().
 						WithNetworkRouterRef(nbv1alpha1ac.CrossNamespaceReference().WithName(netRouter.Name).WithNamespace(netRouter.Namespace)).
-						WithServiceRef(corev1.LocalObjectReference{Name: svc.Name}),
+						WithServiceRef(nbv1alpha1ac.ServiceReference().WithName(svc.Name)),
 				)
 			err = r.Client.Apply(ctx, netResourceAC, client.ForceOwnership)
 			if err != nil {

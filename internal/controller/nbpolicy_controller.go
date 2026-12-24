@@ -12,6 +12,8 @@ import (
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -147,11 +149,10 @@ func (r *NBPolicyReconciler) createPolicy(ctx context.Context, nbPolicy *nbv1.NB
 	return policy.Id, nil
 }
 
-// updatePolicy helper for updating policy with settings
+// updatePolicy helper for updating policy with settings, skipped when the policy already has them
 func (r *NBPolicyReconciler) updatePolicy(ctx context.Context, policyID *string, nbPolicy *nbv1.NBPolicy, protocol string, sourceGroupIDs, destinationGroupIDs, ports []string, logger logr.Logger) (*string, bool, error) {
 	policyName := fmt.Sprintf("%s %s", nbPolicy.Spec.Name, strings.ToUpper(protocol))
-	logger.Info("Updating NetBird Policy", "name", policyName, "description", nbPolicy.Spec.Description, "protocol", protocol, "sources", sourceGroupIDs, "destinations", destinationGroupIDs, "ports", ports, "bidirectional", nbPolicy.Spec.Bidirectional)
-	_, err := r.Netbird.Policies.Update(ctx, *policyID, api.PutApiPoliciesPolicyIdJSONRequestBody{
+	policyReq := api.PutApiPoliciesPolicyIdJSONRequestBody{
 		Enabled:     true,
 		Name:        policyName,
 		Description: &nbPolicy.Spec.Description,
@@ -168,26 +169,71 @@ func (r *NBPolicyReconciler) updatePolicy(ctx context.Context, policyID *string,
 				Ports:         &ports,
 			},
 		},
-	})
+	}
 
-	if err != nil && !strings.Contains(err.Error(), "not found") {
-		logger.Error(errNetBirdAPI, "Error updating Policy", "err", err)
-		nbPolicy.Status.Conditions = nbv1.NBConditionFalse("APIError", fmt.Sprintf("Error updating policy: %v", err))
+	policy, err := r.Netbird.Policies.Get(ctx, *policyID)
+	if err != nil && !netbird.IsNotFound(err) {
+		logger.Error(errNetBirdAPI, "Error getting Policy", "err", err)
+		nbPolicy.Status.Conditions = nbv1.NBConditionFalse("APIError", fmt.Sprintf("Error getting policy: %v", err))
 		return policyID, false, err
 	}
-
-	requeue := false
-
-	if err != nil && strings.Contains(err.Error(), "not found") {
+	if err == nil {
+		if policyMatches(policy, policyReq) {
+			return policyID, false, nil
+		}
+		logger.Info("Updating NetBird Policy", "name", policyName, "description", nbPolicy.Spec.Description, "protocol", protocol, "sources", sourceGroupIDs, "destinations", destinationGroupIDs, "ports", ports, "bidirectional", nbPolicy.Spec.Bidirectional)
+		_, err = r.Netbird.Policies.Update(ctx, *policyID, policyReq)
+		if err != nil && !netbird.IsNotFound(err) {
+			logger.Error(errNetBirdAPI, "Error updating Policy", "err", err)
+			nbPolicy.Status.Conditions = nbv1.NBConditionFalse("APIError", fmt.Sprintf("Error updating policy: %v", err))
+			return policyID, false, err
+		}
+	}
+	if err != nil {
 		logger.Info("Policy deleted from NetBird API, recreating", "protocol", protocol)
-		policyID = nil
-		requeue = true
 		nbPolicy.Status.Conditions = nbv1.NBConditionFalse("Gone", "Policy deleted from NetBird API")
-	} else if err != nil {
-		return nil, false, err
+		return nil, true, nil
 	}
 
-	return policyID, requeue, nil
+	return policyID, false, nil
+}
+
+// policyMatches reports whether the policy already has the requested settings, so
+// unchanged policies are not written to the management API and its activity log.
+func policyMatches(policy *api.Policy, req api.PutApiPoliciesPolicyIdJSONRequestBody) bool {
+	if len(policy.Rules) != 1 || len(req.Rules) != 1 {
+		return false
+	}
+	rule, ruleReq := policy.Rules[0], req.Rules[0]
+
+	// The operator never sets these, so an update would clear them.
+	if len(policy.SourcePostureChecks) != 0 || len(ptr.Deref(rule.PortRanges, nil)) != 0 ||
+		rule.SourceResource != nil || rule.DestinationResource != nil {
+		return false
+	}
+
+	return policy.Enabled == req.Enabled &&
+		policy.Name == req.Name &&
+		ptr.Deref(policy.Description, "") == ptr.Deref(req.Description, "") &&
+		rule.Enabled == ruleReq.Enabled &&
+		rule.Name == ruleReq.Name &&
+		ptr.Deref(rule.Description, "") == ptr.Deref(ruleReq.Description, "") &&
+		string(rule.Action) == string(ruleReq.Action) &&
+		string(rule.Protocol) == string(ruleReq.Protocol) &&
+		rule.Bidirectional == ruleReq.Bidirectional &&
+		sets.New(ptr.Deref(rule.Ports, nil)...).Equal(sets.New(ptr.Deref(ruleReq.Ports, nil)...)) &&
+		groupsMatch(rule.Sources, ruleReq.Sources) &&
+		groupsMatch(rule.Destinations, ruleReq.Destinations)
+}
+
+// groupsMatch reports whether the groups of a policy rule are the requested ones.
+// Group names without a match resolve to an empty ID, which the management server drops.
+func groupsMatch(groups *[]api.GroupMinimum, groupIDs *[]string) bool {
+	current := sets.New[string]()
+	for _, group := range ptr.Deref(groups, nil) {
+		current.Insert(group.Id)
+	}
+	return current.Equal(sets.New(ptr.Deref(groupIDs, nil)...).Delete(""))
 }
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to

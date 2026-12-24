@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"sync"
 
+	"k8s.io/utils/ptr"
+
 	netbird "github.com/netbirdio/netbird/shared/management/client/rest"
 	"github.com/netbirdio/netbird/shared/management/http/api"
 	"github.com/netbirdio/netbird/shared/management/http/util"
@@ -58,6 +60,29 @@ func RecordingClient() (*netbird.Client, *Recorder) {
 		output.Revoked = input.Revoked
 		if output.Key == "" {
 			output.Key = fmt.Sprintf("%d", rand.Int64())
+		}
+		return output
+	})
+	addHandler(mux, "policies", func(id string, input api.PolicyUpdate, output api.Policy) api.Policy {
+		output.Id = &id
+		output.Name = input.Name
+		output.Description = new(ptr.Deref(input.Description, ""))
+		output.Enabled = input.Enabled
+		output.SourcePostureChecks = ptr.Deref(input.SourcePostureChecks, nil)
+		output.Rules = nil
+		for _, rule := range input.Rules {
+			output.Rules = append(output.Rules, api.PolicyRule{
+				Id:            &id,
+				Name:          rule.Name,
+				Description:   new(ptr.Deref(rule.Description, "")),
+				Enabled:       rule.Enabled,
+				Action:        api.PolicyRuleAction(rule.Action),
+				Protocol:      api.PolicyRuleProtocol(rule.Protocol),
+				Bidirectional: rule.Bidirectional,
+				Ports:         rule.Ports,
+				Sources:       groupMinimums(rule.Sources),
+				Destinations:  groupMinimums(rule.Destinations),
+			})
 		}
 		return output
 	})
@@ -122,6 +147,18 @@ func RecordingClient() (*netbird.Client, *Recorder) {
 		mux.ServeHTTP(rw, req)
 	}))
 	return netbird.New(srv.URL, "ABC"), rec
+}
+
+// groupMinimums returns the groups of a policy rule, without empty IDs like the
+// management server does for groups that do not exist.
+func groupMinimums(groupIDs *[]string) *[]api.GroupMinimum {
+	groups := []api.GroupMinimum{}
+	for _, id := range ptr.Deref(groupIDs, nil) {
+		if id != "" {
+			groups = append(groups, api.GroupMinimum{Id: id})
+		}
+	}
+	return &groups
 }
 
 func addHandler[T, U any](mux *http.ServeMux, resource string, convertFn func(string, U, T) T) {

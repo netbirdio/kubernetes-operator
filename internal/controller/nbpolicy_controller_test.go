@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/go-openapi/testify/v2/assert"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -29,6 +31,7 @@ import (
 	"github.com/netbirdio/netbird/shared/management/http/api"
 
 	nbv1 "github.com/netbirdio/kubernetes-operator/api/v1"
+	"github.com/netbirdio/kubernetes-operator/internal/netbirdmock"
 )
 
 var _ = Describe("NBPolicy Controller", func() {
@@ -624,10 +627,9 @@ var _ = Describe("NBPolicy Controller", func() {
 						Expect(policyReq.Rules[0].Sources).NotTo(BeNil())
 						Expect(*policyReq.Rules[0].Sources).To(HaveLen(1))
 						Expect((*policyReq.Rules[0].Sources)[0]).To(Equal("meow"))
-
-						_, err = w.Write([]byte("{}"))
-						Expect(err).NotTo(HaveOccurred())
 					}
+					_, err := w.Write([]byte("{}"))
+					Expect(err).NotTo(HaveOccurred())
 				})
 
 				_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
@@ -635,6 +637,114 @@ var _ = Describe("NBPolicy Controller", func() {
 				})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(policyUpdated).To(BeTrue())
+			})
+		})
+
+		When("Policies already exist", func() {
+			var nbRecorder *netbirdmock.Recorder
+			var controllerReconciler *NBPolicyReconciler
+			req := reconcile.Request{NamespacedName: typeNamespacedName}
+
+			BeforeEach(func() {
+				netbirdClient, nbRecorder = netbirdmock.RecordingClient()
+				controllerReconciler = &NBPolicyReconciler{
+					Client:  k8sClient,
+					Netbird: netbirdClient,
+				}
+				_, err := netbirdClient.Groups.Create(ctx, api.GroupRequest{Name: "All"})
+				Expect(err).NotTo(HaveOccurred())
+
+				nbResource := &nbv1.NBResource{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "test",
+						Namespace: "default",
+					},
+					Spec: nbv1.NBResourceSpec{
+						Name:       "meow",
+						Groups:     []string{"test"},
+						NetworkID:  "test",
+						Address:    "test.default.svc.cluster.local",
+						PolicyName: resourceName,
+						TCPPorts:   []int32{443, 80},
+						UDPPorts:   []int32{53},
+					},
+				}
+				Expect(k8sClient.Create(ctx, nbResource)).To(Succeed())
+				nbResource.Status = nbv1.NBResourceStatus{
+					PolicyName: &resourceName,
+					Groups:     []string{"test"},
+				}
+				Expect(k8sClient.Status().Update(ctx, nbResource)).To(Succeed())
+
+				// The management server drops the group that does not exist.
+				nbpolicy.Spec.SourceGroups = []string{"All", "missing"}
+				Expect(k8sClient.Update(ctx, nbpolicy)).To(Succeed())
+				nbpolicy.Status.ManagedServiceList = []string{"default/test"}
+				Expect(k8sClient.Status().Update(ctx, nbpolicy)).To(Succeed())
+
+				_, err = controllerReconciler.Reconcile(ctx, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(k8sClient.Get(ctx, typeNamespacedName, nbpolicy)).To(Succeed())
+				Expect(nbpolicy.Status.TCPPolicyID).NotTo(BeNil())
+				Expect(nbpolicy.Status.UDPPolicyID).NotTo(BeNil())
+				nbRecorder.Reset()
+			})
+
+			It("does not write the policies when nothing changed", func() {
+				_, err := controllerReconciler.Reconcile(ctx, req)
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(nbRecorder.Count("GET /api/policies/{id}")).To(Equal(2))
+				Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(BeZero())
+				Expect(nbRecorder.Count("POST /api/policies")).To(BeZero())
+			})
+
+			It("updates the policies when the spec changes", func() {
+				nbpolicy.Spec.Description = "changed"
+				Expect(k8sClient.Update(ctx, nbpolicy)).To(Succeed())
+
+				_, err := controllerReconciler.Reconcile(ctx, req)
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(Equal(2))
+				policy, err := netbirdClient.Policies.Get(ctx, *nbpolicy.Status.TCPPolicyID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(policy.Description).To(HaveValue(Equal("changed")))
+			})
+
+			It("restores only the policy that drifts", func() {
+				original, err := netbirdClient.Policies.Get(ctx, *nbpolicy.Status.TCPPolicyID)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = netbirdClient.Policies.Update(ctx, *nbpolicy.Status.TCPPolicyID, api.PutApiPoliciesPolicyIdJSONRequestBody{
+					Name: "edited",
+				})
+				Expect(err).NotTo(HaveOccurred())
+				nbRecorder.Reset()
+
+				_, err = controllerReconciler.Reconcile(ctx, req)
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(nbRecorder.Count("PUT /api/policies/{id}")).To(Equal(1))
+				policy, err := netbirdClient.Policies.Get(ctx, *nbpolicy.Status.TCPPolicyID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(policy).To(Equal(original))
+			})
+
+			It("recreates a policy that was deleted", func() {
+				deletedID := *nbpolicy.Status.TCPPolicyID
+				Expect(netbirdClient.Policies.Delete(ctx, deletedID)).To(Succeed())
+
+				// The first pass clears the ID, the second creates the policy.
+				for range 2 {
+					_, err := controllerReconciler.Reconcile(ctx, req)
+					Expect(err).NotTo(HaveOccurred())
+				}
+
+				Expect(nbRecorder.Count("POST /api/policies")).To(Equal(1))
+				Expect(k8sClient.Get(ctx, typeNamespacedName, nbpolicy)).To(Succeed())
+				Expect(nbpolicy.Status.TCPPolicyID).NotTo(HaveValue(Equal(deletedID)))
+				_, err := netbirdClient.Policies.Get(ctx, *nbpolicy.Status.TCPPolicyID)
+				Expect(err).NotTo(HaveOccurred())
 			})
 		})
 
@@ -794,3 +904,87 @@ var _ = Describe("NBPolicy Controller under a manager", func() {
 		Expect(putsBefore).To(BeNumerically("<=", 2), "controller should settle after the policy is created")
 	})
 })
+
+func TestPolicyMatches(t *testing.T) {
+	t.Parallel()
+
+	req := api.PutApiPoliciesPolicyIdJSONRequestBody{
+		Enabled:     true,
+		Name:        "Test TCP",
+		Description: new(""),
+		Rules: []api.PolicyRuleUpdate{{
+			Enabled:       true,
+			Name:          "Test TCP",
+			Description:   new(""),
+			Action:        api.PolicyRuleUpdateActionAccept,
+			Protocol:      api.PolicyRuleUpdateProtocolTcp,
+			Bidirectional: true,
+			// Resources sharing a group repeat it, and unknown group names are empty.
+			Sources:      new([]string{"src-a", "src-b", ""}),
+			Destinations: new([]string{"dst-a", "dst-b", "dst-b"}),
+			Ports:        new([]string{"80", "443", "443"}),
+		}},
+	}
+	groups := func(ids ...string) *[]api.GroupMinimum {
+		ret := make([]api.GroupMinimum, 0, len(ids))
+		for _, id := range ids {
+			ret = append(ret, api.GroupMinimum{Id: id, Name: "name-" + id})
+		}
+		return &ret
+	}
+	tests := []struct {
+		name   string
+		modify func(*api.Policy, *api.PolicyRule)
+		want   bool
+	}{
+		{name: "same settings", modify: func(_ *api.Policy, _ *api.PolicyRule) {}, want: true},
+		{name: "unset descriptions", modify: func(p *api.Policy, r *api.PolicyRule) { p.Description, r.Description = nil, nil }, want: true},
+		{name: "ports in another order", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Ports = new([]string{"443", "80"}) }, want: true},
+		{name: "sources in another order", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Sources = groups("src-b", "src-a") }, want: true},
+		{name: "destinations in another order", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Destinations = groups("dst-b", "dst-a") }, want: true},
+		{name: "disabled", modify: func(p *api.Policy, _ *api.PolicyRule) { p.Enabled = false }, want: false},
+		{name: "different name", modify: func(p *api.Policy, _ *api.PolicyRule) { p.Name = "edited" }, want: false},
+		{name: "different description", modify: func(p *api.Policy, _ *api.PolicyRule) { p.Description = new("edited") }, want: false},
+		{name: "posture check added", modify: func(p *api.Policy, _ *api.PolicyRule) { p.SourcePostureChecks = []string{"check"} }, want: false},
+		{name: "no rules", modify: func(p *api.Policy, _ *api.PolicyRule) { p.Rules = nil }, want: false},
+		{name: "rule added", modify: func(p *api.Policy, r *api.PolicyRule) { p.Rules = append(p.Rules, *r) }, want: false},
+		{name: "rule disabled", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Enabled = false }, want: false},
+		{name: "different rule name", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Name = "edited" }, want: false},
+		{name: "different rule description", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Description = new("edited") }, want: false},
+		{name: "different action", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Action = api.PolicyRuleActionDrop }, want: false},
+		{name: "different protocol", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Protocol = api.PolicyRuleProtocolUdp }, want: false},
+		{name: "not bidirectional", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Bidirectional = false }, want: false},
+		{name: "port missing", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Ports = new([]string{"80"}) }, want: false},
+		{name: "port added", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Ports = new([]string{"80", "443", "22"}) }, want: false},
+		{name: "port range added", modify: func(_ *api.Policy, r *api.PolicyRule) { r.PortRanges = new([]api.RulePortRange{{Start: 1, End: 100}}) }, want: false},
+		{name: "different sources", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Sources = groups("src-a", "src-c") }, want: false},
+		{name: "source resource set", modify: func(_ *api.Policy, r *api.PolicyRule) { r.SourceResource = &api.Resource{Id: "res"} }, want: false},
+		{name: "destination added", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Destinations = groups("dst-a", "dst-b", "dst-c") }, want: false},
+		{name: "destinations missing", modify: func(_ *api.Policy, r *api.PolicyRule) { r.Destinations = nil }, want: false},
+		{name: "destination resource set", modify: func(_ *api.Policy, r *api.PolicyRule) { r.DestinationResource = &api.Resource{Id: "res"} }, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			// The policy the management server returns after the request.
+			policy := &api.Policy{
+				Enabled:     true,
+				Name:        "Test TCP",
+				Description: new(""),
+				Rules: []api.PolicyRule{{
+					Enabled:       true,
+					Name:          "Test TCP",
+					Description:   new(""),
+					Action:        api.PolicyRuleActionAccept,
+					Protocol:      api.PolicyRuleProtocolTcp,
+					Bidirectional: true,
+					Sources:       groups("src-a", "src-b"),
+					Destinations:  groups("dst-a", "dst-b", "dst-b"),
+					Ports:         new([]string{"80", "443", "443"}),
+				}},
+			}
+			tt.modify(policy, &policy.Rules[0])
+			assert.Equal(t, tt.want, policyMatches(policy, req))
+		})
+	}
+}

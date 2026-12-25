@@ -43,6 +43,9 @@ spec:
           - --leader-elect
           - --health-probe-bind-address=:{{ .Values.operator.livenessProbe.port }}
           - --webhook-cert-path=/tmp/k8s-webhook-server/serving-certs
+          {{- if ne (int .Values.webhook.service.targetPort) 9443 }}
+          - --webhook-port={{ .Values.webhook.service.targetPort }}
+          {{- end }}
           - --runtime-namespace=$(POD_NAMESPACE)
           {{- if .Values.gatewayAPI.enabled }}
           - --gateway-api-enabled=true

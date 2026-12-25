@@ -56,6 +56,7 @@ func RecordingClient() (*netbird.Client, *Recorder) {
 		output.Id = id
 		output.AutoGroups = input.AutoGroups
 		output.Revoked = input.Revoked
+		output.State = "valid"
 		if output.Key == "" {
 			output.Key = fmt.Sprintf("%d", rand.Int64())
 		}

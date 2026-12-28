@@ -75,6 +75,14 @@ Create the name of the webhook service
 {{- end -}}
 
 {{/*
+CEL expression matching the pods that must start while the operator is down, such as the CNI.
+Pods requesting injection through the setup key annotation are never part of them.
+*/}}
+{{- define "netbird-operator.criticalPodExpression" -}}
+((has(object.spec.hostNetwork) && object.spec.hostNetwork) || (has(object.spec.priorityClassName) && object.spec.priorityClassName in ['system-node-critical', 'system-cluster-critical'])) && !(has(object.metadata.annotations) && 'netbird.io/setup-key' in object.metadata.annotations && object.metadata.annotations['netbird.io/setup-key'] != '')
+{{- end -}}
+
+{{/*
 Create the name of the webhook cert secret
 */}}
 {{- define "netbird-operator.webhookCertSecret" -}}

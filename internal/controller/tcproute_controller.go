@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/fluxcd/pkg/runtime/patch"
 	corev1 "k8s.io/api/core/v1"
@@ -26,25 +27,55 @@ import (
 
 type TCPRouteReconciler struct {
 	client.Client
+
+	// Version is the TCPRoute API version to watch, v1 or v1alpha2.
+	Version string
+}
+
+func (r *TCPRouteReconciler) newRoute() client.Object {
+	if r.Version == gwv1alpha2.GroupVersion.Version {
+		return &gwv1alpha2.TCPRoute{}
+	}
+	return &gwv1.TCPRoute{}
+}
+
+// tcpRouteSpec returns the parent and backend references of a TCPRoute of
+// either version.
+func tcpRouteSpec(obj client.Object) ([]gwv1.ParentReference, []gwv1.BackendRef) {
+	var backends []gwv1.BackendRef
+	switch route := obj.(type) {
+	case *gwv1.TCPRoute:
+		for _, rule := range route.Spec.Rules {
+			backends = append(backends, rule.BackendRefs...)
+		}
+		return route.Spec.ParentRefs, backends
+	case *gwv1alpha2.TCPRoute:
+		for _, rule := range route.Spec.Rules {
+			backends = append(backends, rule.BackendRefs...)
+		}
+		return route.Spec.ParentRefs, backends
+	}
+	return nil, nil
 }
 
 // nolint:gocyclo
 func (r *TCPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := ctrl.Log.WithName("TCPRoute").WithValues("namespace", req.Namespace, "name", req.Name)
 
-	tr := &gwv1alpha2.TCPRoute{}
+	tr := r.newRoute()
 	err := r.Get(ctx, req.NamespacedName, tr)
 	if err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	sp := patch.NewSerialPatcher(tr, r.Client)
 
-	if !tr.DeletionTimestamp.IsZero() {
+	if !tr.GetDeletionTimestamp().IsZero() {
 		return r.reconcileDelete(ctx, sp, tr)
 	}
 
-	for _, parent := range tr.Spec.ParentRefs {
-		gw, err := gatewayutil.GetParentGateway(ctx, r.Client, parent, tr.Namespace, GatewayControllerName)
+	parents, backends := tcpRouteSpec(tr)
+	for _, parent := range parents {
+		gw, err := gatewayutil.GetParentGateway(ctx, r.Client, parent, tr.GetNamespace(), GatewayControllerName)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -68,16 +99,14 @@ func (r *TCPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 		// Create network resources.
 		svcIdx := map[string]corev1.Service{}
-		for _, rule := range tr.Spec.Rules {
-			for _, ref := range rule.BackendRefs {
-				key := client.ObjectKey{Namespace: tr.Namespace, Name: string(ref.Name)}
-				var svc corev1.Service
-				err := r.Client.Get(ctx, key, &svc)
-				if err != nil {
-					return ctrl.Result{}, err
-				}
-				svcIdx[svc.Name] = svc
+		for _, ref := range backends {
+			key := client.ObjectKey{Namespace: tr.GetNamespace(), Name: string(ref.Name)}
+			var svc corev1.Service
+			err := r.Client.Get(ctx, key, &svc)
+			if err != nil {
+				return ctrl.Result{}, err
 			}
+			svcIdx[svc.Name] = svc
 		}
 
 		for _, svc := range svcIdx {
@@ -106,9 +135,10 @@ func (r *TCPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	return ctrl.Result{}, nil
 }
 
-func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.SerialPatcher, tr *gwv1alpha2.TCPRoute) (ctrl.Result, error) {
-	for _, parent := range tr.Spec.ParentRefs {
-		gw, err := gatewayutil.GetParentGateway(ctx, r.Client, parent, tr.Namespace, GatewayControllerName)
+func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.SerialPatcher, tr client.Object) (ctrl.Result, error) {
+	parents, backends := tcpRouteSpec(tr)
+	for _, parent := range parents {
+		gw, err := gatewayutil.GetParentGateway(ctx, r.Client, parent, tr.GetNamespace(), GatewayControllerName)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -118,19 +148,17 @@ func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.Seri
 
 		// Remove the resource from the resource.
 		svcIdx := map[string]corev1.Service{}
-		for _, rule := range tr.Spec.Rules {
-			for _, ref := range rule.BackendRefs {
-				key := client.ObjectKey{Namespace: tr.Namespace, Name: string(ref.Name)}
-				var svc corev1.Service
-				err := r.Client.Get(ctx, key, &svc)
-				if kerrors.IsNotFound(err) {
-					continue
-				}
-				if err != nil {
-					return ctrl.Result{}, err
-				}
-				svcIdx[svc.Name] = svc
+		for _, ref := range backends {
+			key := client.ObjectKey{Namespace: tr.GetNamespace(), Name: string(ref.Name)}
+			var svc corev1.Service
+			err := r.Client.Get(ctx, key, &svc)
+			if kerrors.IsNotFound(err) {
+				continue
 			}
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			svcIdx[svc.Name] = svc
 		}
 		for _, svc := range svcIdx {
 			netResource := &nbv1alpha1.NetworkResource{
@@ -176,7 +204,7 @@ func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.Seri
 // routes that reference it.
 func (r *TCPRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&gwv1alpha2.TCPRoute{}).
+		For(r.newRoute()).
 		Watches(&gwv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.routesForGateway)).
 		Complete(r)
 }
@@ -188,17 +216,40 @@ func (r *TCPRouteReconciler) routesForGateway(ctx context.Context, obj client.Ob
 	if !ok {
 		return nil
 	}
-	routes := &gwv1alpha2.TCPRouteList{}
-	if err := r.List(ctx, routes); err != nil {
+	routes, err := r.listRoutes(ctx)
+	if err != nil {
 		ctrl.Log.WithName("TCPRoute").Error(err, "list routes for gateway", "namespace", gw.Namespace, "name", gw.Name)
 		return nil
 	}
 	var reqs []reconcile.Request
-	for i := range routes.Items {
-		route := &routes.Items[i]
-		if gatewayutil.ReferencesGateway(route.Spec.ParentRefs, route.Namespace, gw) {
+	for _, route := range routes {
+		parents, _ := tcpRouteSpec(route)
+		if gatewayutil.ReferencesGateway(parents, route.GetNamespace(), gw) {
 			reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(route)})
 		}
 	}
 	return reqs
+}
+
+func (r *TCPRouteReconciler) listRoutes(ctx context.Context) ([]client.Object, error) {
+	var list client.ObjectList = &gwv1.TCPRouteList{}
+	if r.Version == gwv1alpha2.GroupVersion.Version {
+		list = &gwv1alpha2.TCPRouteList{}
+	}
+	if err := r.List(ctx, list); err != nil {
+		return nil, err
+	}
+	items, err := meta.ExtractList(list)
+	if err != nil {
+		return nil, err
+	}
+	routes := make([]client.Object, 0, len(items))
+	for _, item := range items {
+		route, ok := item.(client.Object)
+		if !ok {
+			return nil, fmt.Errorf("unexpected list item %T", item)
+		}
+		routes = append(routes, route)
+	}
+	return routes, nil
 }

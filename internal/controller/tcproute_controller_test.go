@@ -42,7 +42,7 @@ func TestTCPRouteRoutesForGateway(t *testing.T) {
 		route("default", "own-namespace", gwv1.ParentReference{Name: "private"}),
 		route("netbird", "other-gateway", gwv1.ParentReference{Name: "public"}),
 	).Build()
-	rec := &TCPRouteReconciler{Client: k8sClient}
+	rec := &TCPRouteReconciler{Client: k8sClient, Version: gwv1alpha2.GroupVersion.Version}
 
 	got := rec.routesForGateway(t.Context(), gw)
 	assert.ElementsMatch(t, []reconcile.Request{

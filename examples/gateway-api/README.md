@@ -14,6 +14,8 @@ Install the Gateway API CRDs.
 kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.5.0/experimental-install.yaml
 ```
 
+The operator uses TCPRoute `v1`, and falls back to the deprecated `v1alpha2` when the cluster does not serve `v1`. With CRDs that serve neither, it runs with TCPRoute disabled. The version is chosen at startup, so restart the operator after changing the CRDs.
+
 Create Netbird namespace and API key secret.
 
 ```shell

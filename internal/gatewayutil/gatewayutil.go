@@ -9,12 +9,28 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwv1alpha2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
 	nbv1alpha1 "github.com/netbirdio/kubernetes-operator/api/v1alpha1"
 )
+
+// TCPRouteServed reports whether the API server serves the TCPRoute version the
+// operator watches. The standard channel CRDs do not.
+func TCPRouteServed(mapper meta.RESTMapper) (bool, error) {
+	gk := gwv1alpha2.SchemeGroupVersion.WithKind("TCPRoute").GroupKind()
+	_, err := mapper.RESTMapping(gk, gwv1alpha2.SchemeGroupVersion.Version)
+	if meta.IsNoMatchError(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look up TCPRoute: %w", err)
+	}
+	return true, nil
+}
 
 func GetParentGateway(ctx context.Context, k8sClient client.Client, parent gwv1.ParentReference, namespace, controllerName string) (*gwv1.Gateway, error) {
 	if parent.Namespace != nil {

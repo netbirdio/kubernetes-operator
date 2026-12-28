@@ -34,6 +34,7 @@ import (
 	nbv1 "github.com/netbirdio/kubernetes-operator/api/v1"
 	nbv1alpha1 "github.com/netbirdio/kubernetes-operator/api/v1alpha1"
 	"github.com/netbirdio/kubernetes-operator/internal/controller"
+	"github.com/netbirdio/kubernetes-operator/internal/gatewayutil"
 	nbwebhookv1 "github.com/netbirdio/kubernetes-operator/internal/webhook/v1"
 	"github.com/netbirdio/kubernetes-operator/pkg/version"
 )
@@ -357,7 +358,16 @@ func main() {
 				setupLog.Error(err, "unable to create controller", "controller", "HTTPRoute")
 				os.Exit(1)
 			}
-			if err = (&controller.TCPRouteReconciler{
+			// Watching a version that is not served stops the whole manager.
+			tcpRouteServed, err := gatewayutil.TCPRouteServed(mgr.GetRESTMapper())
+			if err != nil {
+				setupLog.Error(err, "unable to create controller", "controller", "TCPRoute")
+				os.Exit(1)
+			}
+			if !tcpRouteServed {
+				setupLog.Info("TCPRoute disabled, the cluster does not serve it in the required version",
+					"requiredVersion", gwv1alpha2.SchemeGroupVersion.String())
+			} else if err = (&controller.TCPRouteReconciler{
 				Client: mgr.GetClient(),
 			}).SetupWithManager(mgr); err != nil {
 				setupLog.Error(err, "unable to create controller", "controller", "TCPRoute")

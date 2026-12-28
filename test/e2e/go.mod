@@ -2,6 +2,8 @@ module github.com/netbirdio/kubernetes-operator/test/e2e
 
 go 1.27.0
 
+toolchain go1.27.5
+
 replace github.com/netbirdio/kubernetes-operator => ../../
 
 require (

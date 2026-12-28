@@ -2,6 +2,8 @@ module github.com/netbirdio/kubernetes-operator
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/fluxcd/pkg/runtime v0.124.0
 	github.com/go-logr/logr v1.4.4

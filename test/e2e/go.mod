@@ -13,7 +13,7 @@ require (
 	github.com/netbirdio/kubernetes-operator v0.0.0-00010101000000-000000000000
 	github.com/netbirdio/netbird v0.85.1
 	github.com/onsi/ginkgo/v2 v2.40.2
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/gomega v1.47.4
 	golang.org/x/mod v0.44.0
 	helm.sh/helm/v4 v4.3.3
 	k8s.io/api v0.37.4

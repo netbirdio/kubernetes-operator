@@ -10,7 +10,7 @@ require (
 	github.com/netbirdio/kube-egress-forwarder v0.0.4
 	github.com/netbirdio/netbird v0.85.1
 	github.com/onsi/ginkgo/v2 v2.40.2
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/gomega v1.47.4
 	golang.org/x/mod v0.44.0
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4

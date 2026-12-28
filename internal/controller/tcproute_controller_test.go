@@ -32,7 +32,7 @@ func newTCPRoute(version, namespace, name string, parent gwv1.ParentReference, s
 	objectMeta := metav1.ObjectMeta{Name: name, Namespace: namespace, UID: types.UID(namespace + "/" + name)}
 	parents := gwv1.CommonRouteSpec{ParentRefs: []gwv1.ParentReference{parent}}
 	// One rule per backend, so that backends are collected across rules.
-	var backends [][]gwv1.BackendRef
+	backends := make([][]gwv1.BackendRef, 0, len(services))
 	for _, service := range services {
 		backends = append(backends, []gwv1.BackendRef{{BackendObjectReference: gwv1.BackendObjectReference{Name: gwv1.ObjectName(service)}}})
 	}
@@ -64,7 +64,7 @@ func newTCPRouteClient(t *testing.T, objects ...client.Object) client.Client {
 // tcpRouteFixtures returns a GatewayClass, its programmed Gateway "private",
 // the Gateway's NetworkRouter and a Service for each name.
 func tcpRouteFixtures(controller gwv1.GatewayController, programmed metav1.ConditionStatus, services ...string) []client.Object {
-	objects := []client.Object{
+	fixed := []client.Object{
 		&gwv1.GatewayClass{
 			ObjectMeta: metav1.ObjectMeta{Name: "netbird-private"},
 			Spec:       gwv1.GatewayClassSpec{ControllerName: controller},
@@ -82,6 +82,8 @@ func tcpRouteFixtures(controller gwv1.GatewayController, programmed metav1.Condi
 		},
 		&nbv1alpha1.NetworkRouter{ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: tcpRouteNamespace}},
 	}
+	objects := make([]client.Object, 0, len(fixed)+len(services))
+	objects = append(objects, fixed...)
 	for _, name := range services {
 		objects = append(objects, &corev1.Service{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: tcpRouteNamespace, UID: types.UID(name)},

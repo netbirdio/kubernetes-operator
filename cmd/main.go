@@ -108,6 +108,7 @@ func main() {
 		webhookCertPath      string
 		webhookCertName      string
 		webhookCertKey       string
+		webhookPort          int
 		enableLeaderElection bool
 		probeAddr            string
 		enableWebhooks       bool
@@ -122,6 +123,7 @@ func main() {
 	flag.StringVar(&webhookCertPath, "webhook-cert-path", "", "The directory that contains the webhook certificate.")
 	flag.StringVar(&webhookCertName, "webhook-cert-name", "tls.crt", "The name of the webhook certificate file.")
 	flag.StringVar(&webhookCertKey, "webhook-cert-key", "tls.key", "The name of the webhook key file.")
+	flag.IntVar(&webhookPort, "webhook-port", webhook.DefaultPort, "The port the webhook server listens on.")
 	flag.BoolVar(&enableWebhooks, "enable-webhooks", true, "If set, enable Mutating and Validating webhooks.")
 	opts := zap.Options{
 		Development: true,
@@ -181,7 +183,7 @@ func main() {
 		setupLog.Error(err, "Failed to initialize webhook certificate watcher")
 		os.Exit(1)
 	}
-	webhookServer := webhook.NewServer(webhook.Options{TLSOpts: []TLSOption{tlsOpt}})
+	webhookServer := webhook.NewServer(webhook.Options{Port: webhookPort, TLSOpts: []TLSOption{tlsOpt}})
 
 	// Setup controller manager.
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{

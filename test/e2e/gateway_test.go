@@ -121,6 +121,35 @@ func TestTCPRoute(t *testing.T) {
 	requireGone(t, "network resource", resourceID, e.nb.Networks.Resources(router.Status.NetworkID).Get)
 }
 
+// TestTCPRouteV1Alpha2 checks that a route written as v1alpha2 is still served
+// when the cluster serves both versions and the operator watches v1.
+func TestTCPRouteV1Alpha2(t *testing.T) {
+	t.Parallel()
+	e := requireEnv(t)
+	e.requireNetworkFixtures(t)
+	ns := e.createNamespace(t, "tcproute-v1alpha2")
+
+	router := e.createRouter(t, ns, 1)
+	gw := e.createGateway(t, ns, "private", privateGatewayClass, router.Name)
+	svc := e.createBackend(t, ns, "web")
+
+	v1Route := tcpRoute(ns, "web", gw.Name, svc.Name, backendServicePort)
+	route := &gwv1alpha2.TCPRoute{
+		ObjectMeta: v1Route.ObjectMeta,
+		Spec: gwv1alpha2.TCPRouteSpec{
+			CommonRouteSpec: v1Route.Spec.CommonRouteSpec,
+			Rules:           []gwv1alpha2.TCPRouteRule{gwv1alpha2.TCPRouteRule(v1Route.Spec.Rules[0])},
+		},
+	}
+	require.NoError(t, e.k8s.Create(t.Context(), route))
+
+	res := &nbv1alpha1.NetworkResource{ObjectMeta: metav1.ObjectMeta{Name: svc.Name, Namespace: ns}}
+	e.waitReady(t, res)
+	require.NoError(t, e.k8s.Delete(t.Context(), route))
+	e.waitGone(t, route)
+	e.waitGone(t, res)
+}
+
 // TestRoutesAppliedWithGateway applies a router, its Gateways and their routes
 // together, the way one kubectl apply or a GitOps sync does. A Gateway is only
 // programmed once its router's peers are ready, so the routes reach the operator
@@ -291,14 +320,14 @@ func httpRoute(namespace, name, gateway, host, service string, port gwv1.PortNum
 
 // tcpRoute builds a TCPRoute that exposes the Service's port through the
 // Gateway.
-func tcpRoute(namespace, name, gateway, service string, port gwv1.PortNumber) *gwv1alpha2.TCPRoute {
-	return &gwv1alpha2.TCPRoute{
+func tcpRoute(namespace, name, gateway, service string, port gwv1.PortNumber) *gwv1.TCPRoute {
+	return &gwv1.TCPRoute{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
-		Spec: gwv1alpha2.TCPRouteSpec{
+		Spec: gwv1.TCPRouteSpec{
 			CommonRouteSpec: gwv1.CommonRouteSpec{
 				ParentRefs: []gwv1.ParentReference{{Name: gwv1.ObjectName(gateway)}},
 			},
-			Rules: []gwv1alpha2.TCPRouteRule{
+			Rules: []gwv1.TCPRouteRule{
 				{
 					BackendRefs: []gwv1.BackendRef{
 						{BackendObjectReference: gwv1.BackendObjectReference{

@@ -100,6 +100,58 @@ func TestValidation(t *testing.T) {
 				manifest: `{kind: NetworkEgress, spec: {networkRouterRef: {name: router, namespace: router-ns}, target: {ip: {address: 10.0.0.1}}, ports: [{name: HTTP, port: 80}]}}`,
 				wantErr:  "spec.ports[0].name",
 			},
+			{
+				name:     "valid policy",
+				manifest: `{kind: Policy, spec: {name: e2e-valid, sourceGroups: [{name: All}], destinationGroups: [{name: All}], protocol: tcp, ports: [443]}}`,
+			},
+			{
+				name:     "valid policy with port ranges",
+				manifest: `{kind: Policy, spec: {name: e2e-ranges, sourceGroups: [{name: All}], destinationGroups: [{name: All}], protocol: udp, portRanges: [{start: 8000, end: 8080}]}}`,
+			},
+			{
+				name:     "valid policy with an empty ports list and protocol all",
+				manifest: `{kind: Policy, spec: {name: e2e-empty, sourceGroups: [{name: All}], destinationGroups: [{name: All}], protocol: all, ports: []}}`,
+			},
+			{
+				name:     "policy ports together with port ranges",
+				manifest: `{kind: Policy, spec: {name: e2e-both, sourceGroups: [{name: All}], destinationGroups: [{name: All}], protocol: tcp, ports: [443], portRanges: [{start: 8000, end: 8080}]}}`,
+				wantErr:  "ports and portRanges cannot both be set",
+			},
+			{
+				name:     "policy with a port listed twice",
+				manifest: `{kind: Policy, spec: {name: e2e-twice, sourceGroups: [{name: All}], destinationGroups: [{name: All}], protocol: tcp, ports: [443, 443]}}`,
+				wantErr:  "spec.ports[1]",
+			},
+			{
+				name:     "policy ports without tcp or udp",
+				manifest: `{kind: Policy, spec: {name: e2e-ports, sourceGroups: [{name: All}], destinationGroups: [{name: All}], protocol: all, ports: [443]}}`,
+				wantErr:  "ports and portRanges require protocol tcp or udp",
+			},
+			{
+				name:     "policy port range that ends before it starts",
+				manifest: `{kind: Policy, spec: {name: e2e-range, sourceGroups: [{name: All}], destinationGroups: [{name: All}], protocol: tcp, portRanges: [{start: 9000, end: 8000}]}}`,
+				wantErr:  "start must not be greater than end",
+			},
+			{
+				name:     "policy without source groups",
+				manifest: `{kind: Policy, spec: {name: e2e-sources, sourceGroups: [], destinationGroups: [{name: All}]}}`,
+				wantErr:  "spec.sourceGroups",
+			},
+			{
+				name:     "policy with an empty source group name",
+				manifest: `{kind: Policy, spec: {name: e2e-noname, sourceGroups: [{name: ""}], destinationGroups: [{name: All}]}}`,
+				wantErr:  "name cannot be empty",
+			},
+			{
+				name:     "policy with an empty destination group id",
+				manifest: `{kind: Policy, spec: {name: e2e-noid, sourceGroups: [{name: All}], destinationGroups: [{id: ""}]}}`,
+				wantErr:  "id cannot be empty",
+			},
+			{
+				name:     "policy with a local group reference without a name",
+				manifest: `{kind: Policy, spec: {name: e2e-noref, sourceGroups: [{localRef: {}}], destinationGroups: [{name: All}]}}`,
+				wantErr:  "localRef name cannot be empty",
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				obj := manifest(t, ns, "valid", tc.manifest)

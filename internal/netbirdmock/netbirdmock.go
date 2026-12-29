@@ -4,11 +4,13 @@ package netbirdmock
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 
 	netbird "github.com/netbirdio/netbird/shared/management/client/rest"
@@ -102,6 +104,28 @@ func RecordingClient() (*netbird.Client, *Recorder) {
 		return output
 	})
 
+	addHandler(mux, "policies", func(id string, input api.PolicyUpdate, output api.Policy) api.Policy {
+		output.Id = &id
+		output.Name = input.Name
+		output.Description = input.Description
+		output.Enabled = input.Enabled
+		output.Rules = []api.PolicyRule{}
+		for _, rule := range input.Rules {
+			output.Rules = append(output.Rules, api.PolicyRule{
+				Name:          rule.Name,
+				Enabled:       rule.Enabled,
+				Action:        api.PolicyRuleAction(rule.Action),
+				Bidirectional: rule.Bidirectional,
+				Protocol:      api.PolicyRuleProtocol(rule.Protocol),
+				Ports:         rule.Ports,
+				PortRanges:    rule.PortRanges,
+				Sources:       groupMinimums(uniqueIDs(rule.Sources)),
+				Destinations:  groupMinimums(rule.Destinations),
+			})
+		}
+		return output
+	}, validatePolicy)
+
 	addHandler(mux, "reverse-proxies/services", func(id string, input api.ServiceRequest, output api.Service) api.Service {
 		output.Id = id
 		output.Name = input.Name
@@ -124,7 +148,64 @@ func RecordingClient() (*netbird.Client, *Recorder) {
 	return netbird.New(srv.URL, "ABC"), rec
 }
 
-func addHandler[T, U any](mux *http.ServeMux, resource string, convertFn func(string, U, T) T) {
+// groupMinimums turns group IDs into the group references a policy rule returns.
+func groupMinimums(ids *[]string) *[]api.GroupMinimum {
+	if ids == nil {
+		return nil
+	}
+	groups := []api.GroupMinimum{}
+	for _, id := range *ids {
+		groups = append(groups, api.GroupMinimum{Id: id})
+	}
+	return &groups
+}
+
+// uniqueIDs returns the IDs without duplicates, in their order: the management server
+// returns the source groups of a policy rule that way, but not its destination groups.
+func uniqueIDs(ids *[]string) *[]string {
+	if ids == nil {
+		return nil
+	}
+	unique := []string{}
+	for _, id := range *ids {
+		if !slices.Contains(unique, id) {
+			unique = append(unique, id)
+		}
+	}
+	return &unique
+}
+
+// validatePolicy refuses what the management server refuses in a policy the operator
+// could send: no name, no rules, a rule without sources or destinations, ports together
+// with port ranges, and ports with protocol all or icmp. A test that sends one fails like
+// it would against a real server.
+func validatePolicy(input api.PolicyUpdate) error {
+	if input.Name == "" {
+		return errors.New("policy name shouldn't be empty")
+	}
+	if len(input.Rules) == 0 {
+		return errors.New("policy rules shouldn't be empty")
+	}
+	for _, rule := range input.Rules {
+		if rule.Sources == nil || len(*rule.Sources) == 0 || rule.Destinations == nil || len(*rule.Destinations) == 0 {
+			return errors.New("specify either sources or source resources and destinations or destination resources")
+		}
+		hasPorts := rule.Ports != nil && len(*rule.Ports) > 0
+		hasPortRanges := rule.PortRanges != nil && len(*rule.PortRanges) > 0
+		if hasPorts && hasPortRanges {
+			return errors.New("specify either individual ports or port ranges, not both")
+		}
+		if (hasPorts || hasPortRanges) && (rule.Protocol == api.PolicyRuleUpdateProtocolAll || rule.Protocol == api.PolicyRuleUpdateProtocolIcmp) {
+			return errors.New("for ALL or ICMP protocol ports is not allowed")
+		}
+	}
+	return nil
+}
+
+// addHandler serves the list, get, create, update and delete endpoints of a resource.
+// Create and update requests that any of validateFns refuses get the 422 the management
+// server answers invalid arguments with, and change nothing.
+func addHandler[T, U any](mux *http.ServeMux, resource string, convertFn func(string, U, T) T, validateFns ...func(U) error) {
 	var itemMx sync.RWMutex
 	store := map[string]T{}
 
@@ -132,8 +213,14 @@ func addHandler[T, U any](mux *http.ServeMux, resource string, convertFn func(st
 		itemMx.RLock()
 		defer itemMx.RUnlock()
 
+		// Like GET /api/groups in the Netbird API, a name query returns only the items
+		// with that name.
+		name := req.URL.Query().Get("name")
 		items := make([]T, 0, len(store))
 		for _, v := range store {
+			if name != "" && itemName(v) != name {
+				continue
+			}
 			items = append(items, v)
 		}
 		b, err := json.Marshal(items)
@@ -183,6 +270,13 @@ func addHandler[T, U any](mux *http.ServeMux, resource string, convertFn func(st
 			util.WriteErrorResponse("Unmarshal Error", http.StatusBadRequest, rw)
 			return
 		}
+		for _, validate := range validateFns {
+			err = validate(reqData)
+			if err != nil {
+				util.WriteErrorResponse(err.Error(), http.StatusUnprocessableEntity, rw)
+				return
+			}
+		}
 		id := fmt.Sprintf("id-%d", rand.Int64())
 		var zero T
 		respData := convertFn(id, reqData, zero)
@@ -220,6 +314,13 @@ func addHandler[T, U any](mux *http.ServeMux, resource string, convertFn func(st
 			util.WriteErrorResponse("Unmarshal Error", http.StatusBadRequest, rw)
 			return
 		}
+		for _, validate := range validateFns {
+			err = validate(reqData)
+			if err != nil {
+				util.WriteErrorResponse(err.Error(), http.StatusUnprocessableEntity, rw)
+				return
+			}
+		}
 		respData = convertFn(id, reqData, respData)
 		store[id] = respData
 		b, err = json.Marshal(respData)
@@ -245,4 +346,20 @@ func addHandler[T, U any](mux *http.ServeMux, resource string, convertFn func(st
 		}
 		delete(store, id)
 	}))
+}
+
+// itemName returns the name field of an API item, or "" if it has none.
+func itemName(item any) string {
+	b, err := json.Marshal(item)
+	if err != nil {
+		return ""
+	}
+	var named struct {
+		Name string `json:"name"`
+	}
+	err = json.Unmarshal(b, &named)
+	if err != nil {
+		return ""
+	}
+	return named.Name
 }

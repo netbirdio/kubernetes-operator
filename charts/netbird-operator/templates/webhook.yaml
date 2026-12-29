@@ -11,36 +11,58 @@ metadata:
   labels:
     {{- include "netbird-operator.labels" . | nindent 4 }}
 webhooks:
+{{- /*
+The CNI must be able to start while the operator is down: the operator needs the pod
+network, so rejecting CNI pods until it answers would deadlock the cluster. The pods a CNI
+consists of therefore get their own webhook, which is skipped when it cannot be reached.
+The two conditions are opposites, so each pod is sent to exactly one of the webhooks.
+Kubernetes before 1.28 drops matchConditions, which would send every pod to both webhooks
+and inject twice, so those clusters only get the first one.
+*/}}
+{{- $podWebhooks := list (dict "name" "mpod-v1.netbird.io" "failurePolicy" .Values.webhook.failurePolicy) }}
+{{- if semverCompare ">=1.28-0" .Capabilities.KubeVersion.Version }}
+{{- $critical := include "netbird-operator.criticalPodExpression" . }}
+{{- $podWebhooks = list
+  (dict "name" "mpod-v1.netbird.io" "failurePolicy" .Values.webhook.failurePolicy "matchCondition" (dict "name" "not-critical-pod" "expression" (printf "!(%s)" $critical)))
+  (dict "name" "mpod-critical-v1.netbird.io" "failurePolicy" "Ignore" "matchCondition" (dict "name" "critical-pod" "expression" $critical))
+}}
+{{- end }}
+{{- range $podWebhooks }}
 - clientConfig:
     {{- if not $.Values.webhook.enableCertManager }}
     caBundle: {{ $tls.caCert }}
     {{ end }}
     service:
-      name: {{ template "netbird-operator.webhookService" . }}
+      name: {{ template "netbird-operator.webhookService" $ }}
       namespace: {{ $.Release.Namespace }}
       path: /mutate--v1-pod
-  failurePolicy: {{ .Values.webhook.failurePolicy }}
-  name: mpod-v1.netbird.io
+  failurePolicy: {{ .failurePolicy }}
+  name: {{ .name }}
   admissionReviewVersions:
   - v1
-  {{- if .Values.webhook.namespaceSelectors }}
+  {{- if $.Values.webhook.namespaceSelectors }}
   namespaceSelector:
     matchExpressions:
-    {{ toYaml .Values.webhook.namespaceSelectors | nindent 4 }}
+    {{ toYaml $.Values.webhook.namespaceSelectors | nindent 4 }}
   {{ end }}
   objectSelector:
     matchExpressions:
     - key: app.kubernetes.io/name
       operator: NotIn
       values:
-      - {{ include "netbird-operator.name" . }}
-    {{- if .Values.webhook.objectSelector.matchExpressions }}
-    {{- toYaml .Values.webhook.objectSelector.matchExpressions | nindent 4 }}
+      - {{ include "netbird-operator.name" $ }}
+    {{- if $.Values.webhook.objectSelector.matchExpressions }}
+    {{- toYaml $.Values.webhook.objectSelector.matchExpressions | nindent 4 }}
     {{- end }}
-    {{- if .Values.webhook.objectSelector.matchLabels }}
+    {{- if $.Values.webhook.objectSelector.matchLabels }}
     matchLabels:
-    {{- toYaml .Values.webhook.objectSelector.matchLabels | nindent 6 }}
+    {{- toYaml $.Values.webhook.objectSelector.matchLabels | nindent 6 }}
     {{- end }}
+  {{- with .matchCondition }}
+  matchConditions:
+  - name: {{ .name }}
+    expression: {{ .expression | quote }}
+  {{- end }}
   rules:
   - apiGroups:
     - ""
@@ -51,6 +73,7 @@ webhooks:
     resources:
     - pods
   sideEffects: None
+{{- end }}
 {{- if and $.Values.ingress.enabled .Values.netbirdAPI.keyFromSecret }}
 ---
 apiVersion: admissionregistration.k8s.io/v1

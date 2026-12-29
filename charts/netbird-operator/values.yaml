@@ -34,7 +34,10 @@ webhook:
       #   values:
       #   - foo
 
-   # Failure Policy for webhook
+  # Failure Policy for webhook
+  # On Kubernetes 1.28 and later, pods using the host network or a system-node-critical or
+  # system-cluster-critical priority class always use Ignore, so that the CNI can start while
+  # the operator is down. Pods with the netbird.io/setup-key annotation are not exempt.
   failurePolicy: Fail
 
 operator:

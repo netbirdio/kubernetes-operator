@@ -21,6 +21,21 @@ helm upgrade --install --create-namespace -n netbird netbird-operator oci://ghcr
 
 ## Troubleshooting
 
+### Pods are not created while the operator is down
+
+The operator injects the NetBird sidecar through a webhook that is called for every new pod. While the operator is unreachable, pod creation fails with `failed calling webhook "mpod-v1.netbird.io"` and succeeds again once the operator is back.
+
+On Kubernetes 1.28 and later, pods that use the host network or the `system-node-critical` or `system-cluster-critical` priority class are created anyway, so that the CNI can start and the operator can recover. If such a pod matches a `SidecarProfile`, it starts without the sidecar and has to be recreated once the operator is running. Pods with the `netbird.io/setup-key` annotation always wait for the operator.
+
+If the CNI cannot start because of the webhook, for example on an older Kubernetes version, delete the webhook configuration:
+
+```shell
+kubectl get mutatingwebhookconfigurations | grep mpod-webhook
+kubectl delete mutatingwebhookconfiguration <name>
+```
+
+Pods created from then on get no sidecar. Once the operator is running, restore the webhook by running your `helm upgrade` command again with the same values, then recreate those pods.
+
 ### Services time out on clusters using Cilium without kube-proxy
 
 When Cilium runs with `kubeProxyReplacement: true`, NetBird peers may time out connecting to a Service exposed through a `NetworkRouter`, even though:

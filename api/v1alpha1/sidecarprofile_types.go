@@ -54,6 +54,13 @@ type ContainerOverride struct {
 	// +optional
 	SecurityContext *corev1.SecurityContext `json:"securityContext,omitempty"`
 
+	// Resources replaces the resources of the sidecar container, which requests 100m of
+	// CPU and 128Mi of memory and has no limits by default. They are replaced as a
+	// whole and not merged, so a resource that is left out has no request or limit of
+	// its own.
+	// +optional
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
 	// StartupProbe overrides the startup probe for the sidecar container.
 	// +optional
 	StartupProbe *corev1.Probe `json:"startupProbe,omitempty"`

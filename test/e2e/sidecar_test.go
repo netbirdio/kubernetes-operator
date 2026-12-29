@@ -16,6 +16,7 @@ import (
 	"github.com/go-openapi/testify/v2/assert"
 	"github.com/go-openapi/testify/v2/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -56,6 +57,13 @@ func TestSidecar(t *testing.T) {
 	require.NoError(t, e.k8s.Create(t.Context(), setupKey))
 	e.waitReady(t, setupKey)
 
+	// The memory limit is below the sidecar's default request, which only gives a
+	// valid pod because the profile's resources replace the defaults.
+	sidecarResources := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("96Mi")},
+	}
+
 	label := "sidecar-" + rand.String(6)
 	containerLabel := "container-" + rand.String(6)
 	for _, profile := range []*nbv1alpha1.SidecarProfile{
@@ -79,6 +87,9 @@ func TestSidecar(t *testing.T) {
 				PodSelector:    &metav1.LabelSelector{MatchLabels: map[string]string{"app": "container"}},
 				InjectionMode:  nbv1alpha1.InjectionModeContainer,
 				ExtraDNSLabels: []string{containerLabel},
+				ContainerOverride: &nbv1alpha1.ContainerOverride{
+					Resources: &sidecarResources,
+				},
 			},
 		},
 		{
@@ -138,6 +149,19 @@ done
 		assert.EqualT(t, "container", pod.Annotations[sidecarProfileAnnotation], "profile annotation")
 		assert.TrueT(t, slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == sidecarContainerName }),
 			"no %s container was injected", sidecarContainerName)
+		for _, c := range pod.Spec.Containers {
+			if c.Name != sidecarContainerName {
+				continue
+			}
+			assert.TrueT(t, c.Resources.Requests.Cpu().Equal(resource.MustParse("50m")), "sidecar CPU request: %v", c.Resources)
+			assert.TrueT(t, c.Resources.Limits.Memory().Equal(resource.MustParse("96Mi")), "sidecar memory limit: %v", c.Resources)
+		}
+		idx := slices.IndexFunc(pod.Spec.InitContainers, func(c corev1.Container) bool { return c.Name == "resolv-conf" })
+		require.NotEqual(t, -1, idx, "no resolv-conf init container was injected")
+		resolvConf := pod.Spec.InitContainers[idx].Resources
+		assert.FalseT(t, resolvConf.Requests.Cpu().IsZero(), "resolv-conf CPU request: %v", resolvConf)
+		assert.FalseT(t, resolvConf.Requests.Memory().IsZero(), "resolv-conf memory request: %v", resolvConf)
+		assert.FalseT(t, resolvConf.Limits.Memory().IsZero(), "resolv-conf memory limit: %v", resolvConf)
 		e.requirePodResolves(t, pod, containerLabel)
 	})
 

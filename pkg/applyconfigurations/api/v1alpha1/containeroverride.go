@@ -15,6 +15,11 @@ type ContainerOverrideApplyConfiguration struct {
 	Image           *string             `json:"image,omitempty"`
 	Env             []v1.EnvVar         `json:"env,omitempty"`
 	SecurityContext *v1.SecurityContext `json:"securityContext,omitempty"`
+	// Resources replaces the resources of the sidecar container, which requests 100m of
+	// CPU and 128Mi of memory and has no limits by default. They are replaced as a
+	// whole and not merged, so a resource that is left out has no request or limit of
+	// its own.
+	Resources *v1.ResourceRequirements `json:"resources,omitempty"`
 	// StartupProbe overrides the startup probe for the sidecar container.
 	StartupProbe *v1.Probe `json:"startupProbe,omitempty"`
 	// LivenessProbe overrides the liveness probe for the sidecar container.
@@ -52,6 +57,14 @@ func (b *ContainerOverrideApplyConfiguration) WithEnv(values ...v1.EnvVar) *Cont
 // If called multiple times, the SecurityContext field is set to the value of the last call.
 func (b *ContainerOverrideApplyConfiguration) WithSecurityContext(value v1.SecurityContext) *ContainerOverrideApplyConfiguration {
 	b.SecurityContext = &value
+	return b
+}
+
+// WithResources sets the Resources field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Resources field is set to the value of the last call.
+func (b *ContainerOverrideApplyConfiguration) WithResources(value v1.ResourceRequirements) *ContainerOverrideApplyConfiguration {
+	b.Resources = &value
 	return b
 }
 

@@ -10,6 +10,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -291,6 +293,123 @@ func TestPodInjectorContainerOverrideEnv(t *testing.T) {
 	require.NotNil(t, env["NB_SETUP_KEY"].ValueFrom)
 	require.Empty(t, env["NB_SETUP_KEY"].Value)
 	require.Len(t, container.VolumeMounts, 5)
+}
+
+// A namespace with a ResourceQuota refuses pods with a container that lacks the
+// resources the quota counts, so both injected containers need them, and the
+// profile must be able to change those of the sidecar.
+func TestPodInjectorResources(t *testing.T) {
+	t.Parallel()
+
+	resolvConf := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("10m"),
+			corev1.ResourceMemory: resource.MustParse("16Mi"),
+		},
+		Limits: corev1.ResourceList{
+			corev1.ResourceMemory: resource.MustParse("32Mi"),
+		},
+	}
+	for _, tc := range []struct {
+		name     string
+		override *nbv1alpha1.ContainerOverride
+		want     corev1.ResourceRequirements
+	}{
+		{
+			name: "default",
+			want: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("100m"),
+					corev1.ResourceMemory: resource.MustParse("128Mi"),
+				},
+			},
+		},
+		{
+			name:     "override without resources",
+			override: &nbv1alpha1.ContainerOverride{Image: "netbirdio/netbird:other"},
+			want: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("100m"),
+					corev1.ResourceMemory: resource.MustParse("128Mi"),
+				},
+			},
+		},
+		{
+			// Merged with the defaults, this limit would sit below the 128Mi request
+			// and the pod would be invalid.
+			name: "replaced as a whole",
+			override: &nbv1alpha1.ContainerOverride{
+				Resources: &corev1.ResourceRequirements{
+					Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")},
+				},
+			},
+			want: corev1.ResourceRequirements{
+				Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")},
+			},
+		},
+		{
+			name: "requests and limits",
+			override: &nbv1alpha1.ContainerOverride{
+				Resources: &corev1.ResourceRequirements{
+					Requests: corev1.ResourceList{
+						corev1.ResourceCPU:    resource.MustParse("10m"),
+						corev1.ResourceMemory: resource.MustParse("64Mi"),
+					},
+					Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
+				},
+			},
+			want: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("10m"),
+					corev1.ResourceMemory: resource.MustParse("64Mi"),
+				},
+				Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")},
+			},
+		},
+		{
+			name:     "emptied",
+			override: &nbv1alpha1.ContainerOverride{Resources: &corev1.ResourceRequirements{}},
+			want:     corev1.ResourceRequirements{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			setupKey := &nbv1alpha1.SetupKey{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+			}
+			sidecarProfile := &nbv1alpha1.SidecarProfile{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+				Spec: nbv1alpha1.SidecarProfileSpec{
+					SetupKeyRef:       corev1.LocalObjectReference{Name: "test"},
+					InjectionMode:     nbv1alpha1.InjectionModeSidecar,
+					ContainerOverride: tc.override,
+				},
+			}
+			scheme := kruntime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme))
+			require.NoError(t, nbv1alpha1.AddToScheme(scheme))
+			injector := PodNetbirdInjector{
+				client:      fake.NewClientBuilder().WithScheme(scheme).WithObjects(sidecarProfile, setupKey).Build(),
+				clientImage: "netbirdio/netbird:latest",
+			}
+
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "app"}},
+				},
+			}
+			require.NoError(t, injector.Default(t.Context(), pod))
+
+			require.Len(t, pod.Spec.InitContainers, 2)
+			require.EqualT(t, "resolv-conf", pod.Spec.InitContainers[0].Name)
+			require.True(t, equality.Semantic.DeepEqual(resolvConf, pod.Spec.InitContainers[0].Resources), "resolv-conf: %v", pod.Spec.InitContainers[0].Resources)
+			require.EqualT(t, "netbird", pod.Spec.InitContainers[1].Name)
+			require.True(t, equality.Semantic.DeepEqual(tc.want, pod.Spec.InitContainers[1].Resources), "netbird: %v", pod.Spec.InitContainers[1].Resources)
+			require.Empty(t, pod.Spec.Containers[0].Resources, "the pod's own containers are left alone")
+		})
+	}
 }
 
 // NetBird configures DNS by rewriting /etc/resolv.conf from inside its own

@@ -28,19 +28,19 @@ import (
 type TCPRouteReconciler struct {
 	client.Client
 
-	// Version is the TCPRoute API version to watch, v1 or v1alpha2.
-	Version string
+	// version is the TCPRoute API version to watch, v1 or v1alpha2.
+	version string
 }
 
 func (r *TCPRouteReconciler) newRoute() client.Object {
-	if r.Version == gwv1alpha2.GroupVersion.Version {
+	if r.version == gwv1alpha2.GroupVersion.Version {
 		return &gwv1alpha2.TCPRoute{}
 	}
 	return &gwv1.TCPRoute{}
 }
 
 func (r *TCPRouteReconciler) newRouteList() client.ObjectList {
-	if r.Version == gwv1alpha2.GroupVersion.Version {
+	if r.version == gwv1alpha2.GroupVersion.Version {
 		return &gwv1alpha2.TCPRouteList{}
 	}
 	return &gwv1.TCPRouteList{}
@@ -210,8 +210,18 @@ func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.Seri
 
 // SetupWithManager sets up the controller with the Manager. A route is skipped
 // while its Gateway is not programmed, so a change to a Gateway reconciles the
-// routes that reference it.
+// routes that reference it. Watching a version that is not served stops the
+// whole manager, so without TCPRoute in the cluster nothing is set up.
 func (r *TCPRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	version, err := gatewayutil.TCPRouteVersion(mgr.GetRESTMapper())
+	if err != nil {
+		return err
+	}
+	if version == "" {
+		ctrl.Log.WithName("TCPRoute").Info("TCPRoute disabled, the cluster does not serve it")
+		return nil
+	}
+	r.version = version
 	return ctrl.NewControllerManagedBy(mgr).
 		For(r.newRoute()).
 		Watches(&gwv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.routesForGateway)).

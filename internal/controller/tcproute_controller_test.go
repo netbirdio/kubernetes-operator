@@ -95,7 +95,7 @@ func tcpRouteFixtures(controller gwv1.GatewayController, programmed metav1.Condi
 func reconcileTCPRoute(t *testing.T, k8sClient client.Client, version string, route client.Object) error {
 	t.Helper()
 
-	rec := &TCPRouteReconciler{Client: k8sClient, Version: version}
+	rec := &TCPRouteReconciler{Client: k8sClient, version: version}
 	_, err := rec.Reconcile(t.Context(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(route)})
 	return err
 }
@@ -137,7 +137,7 @@ func TestTCPRouteRoutesForGateway(t *testing.T) {
 				route("default", "own-namespace", gwv1.ParentReference{Name: "private"}),
 				route("netbird", "other-gateway", gwv1.ParentReference{Name: "public"}),
 			)
-			rec := &TCPRouteReconciler{Client: k8sClient, Version: version}
+			rec := &TCPRouteReconciler{Client: k8sClient, version: version}
 
 			got := rec.routesForGateway(t.Context(), gw)
 			assert.ElementsMatch(t, []reconcile.Request{

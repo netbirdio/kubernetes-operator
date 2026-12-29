@@ -9,12 +9,32 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwv1alpha2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
 	nbv1alpha1 "github.com/netbirdio/kubernetes-operator/api/v1alpha1"
 )
+
+// TCPRouteVersion returns the TCPRoute API version to watch, preferring v1 over
+// the deprecated v1alpha2. It is empty when the API server serves neither.
+func TCPRouteVersion(mapper meta.RESTMapper) (string, error) {
+	gk := schema.GroupKind{Group: gwv1.GroupName, Kind: "TCPRoute"}
+	for _, version := range []string{gwv1.GroupVersion.Version, gwv1alpha2.GroupVersion.Version} {
+		_, err := mapper.RESTMapping(gk, version)
+		if meta.IsNoMatchError(err) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("look up TCPRoute %s: %w", version, err)
+		}
+		return version, nil
+	}
+	return "", nil
+}
 
 func GetParentGateway(ctx context.Context, k8sClient client.Client, parent gwv1.ParentReference, namespace, controllerName string) (*gwv1.Gateway, error) {
 	if parent.Namespace != nil {

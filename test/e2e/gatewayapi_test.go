@@ -26,8 +26,8 @@ import (
 )
 
 // installGatewayAPI installs the Gateway API CRDs at the version the operator
-// is built against. The experimental channel, because TCPRoute is not in the
-// standard one.
+// is built against. The experimental channel, which serves both TCPRoute
+// versions the operator supports.
 func (e *environment) installGatewayAPI(ctx context.Context) error {
 	out, err := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-m", "-f", "{{.Version}}", "sigs.k8s.io/gateway-api").Output()
 	if err != nil {

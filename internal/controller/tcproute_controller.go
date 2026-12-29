@@ -10,6 +10,7 @@ import (
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -26,21 +27,56 @@ import (
 
 type TCPRouteReconciler struct {
 	client.Client
+
+	// version is the TCPRoute API version to watch, v1 or v1alpha2.
+	version string
+}
+
+func (r *TCPRouteReconciler) newRoute() client.Object {
+	if r.version == gwv1alpha2.GroupVersion.Version {
+		return &gwv1alpha2.TCPRoute{}
+	}
+	return &gwv1.TCPRoute{}
+}
+
+func (r *TCPRouteReconciler) newRouteList() client.ObjectList {
+	if r.version == gwv1alpha2.GroupVersion.Version {
+		return &gwv1alpha2.TCPRouteList{}
+	}
+	return &gwv1.TCPRouteList{}
+}
+
+// tcpRouteV1 returns a TCPRoute of either version as v1. It is for reading only,
+// writes and owner references need the original object to keep its version.
+func tcpRouteV1(obj runtime.Object) *gwv1.TCPRoute {
+	switch route := obj.(type) {
+	case *gwv1.TCPRoute:
+		return route
+	case *gwv1alpha2.TCPRoute:
+		tr := &gwv1.TCPRoute{ObjectMeta: route.ObjectMeta}
+		tr.Spec.CommonRouteSpec = route.Spec.CommonRouteSpec
+		for _, rule := range route.Spec.Rules {
+			tr.Spec.Rules = append(tr.Spec.Rules, gwv1.TCPRouteRule(rule))
+		}
+		return tr
+	}
+	return nil
 }
 
 // nolint:gocyclo
 func (r *TCPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := ctrl.Log.WithName("TCPRoute").WithValues("namespace", req.Namespace, "name", req.Name)
 
-	tr := &gwv1alpha2.TCPRoute{}
-	err := r.Get(ctx, req.NamespacedName, tr)
+	obj := r.newRoute()
+	err := r.Get(ctx, req.NamespacedName, obj)
 	if err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	sp := patch.NewSerialPatcher(tr, r.Client)
+	sp := patch.NewSerialPatcher(obj, r.Client)
+	tr := tcpRouteV1(obj)
 
 	if !tr.DeletionTimestamp.IsZero() {
-		return r.reconcileDelete(ctx, sp, tr)
+		return r.reconcileDelete(ctx, sp, obj)
 	}
 
 	for _, parent := range tr.Spec.ParentRefs {
@@ -60,8 +96,8 @@ func (r *TCPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 
-		controllerutil.AddFinalizer(tr, k8sutil.Finalizer("tcproute"))
-		err = sp.Patch(ctx, tr)
+		controllerutil.AddFinalizer(obj, k8sutil.Finalizer("tcproute"))
+		err = sp.Patch(ctx, obj)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -86,7 +122,7 @@ func (r *TCPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				return ctrl.Result{}, err
 			}
 			controllerRef = controllerRef.WithBlockOwnerDeletion(false)
-			ownerRef, err := k8sutil.OwnerReference(tr, r.Scheme())
+			ownerRef, err := k8sutil.OwnerReference(obj, r.Scheme())
 			if err != nil {
 				return ctrl.Result{}, err
 			}
@@ -106,7 +142,8 @@ func (r *TCPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	return ctrl.Result{}, nil
 }
 
-func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.SerialPatcher, tr *gwv1alpha2.TCPRoute) (ctrl.Result, error) {
+func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.SerialPatcher, obj client.Object) (ctrl.Result, error) {
+	tr := tcpRouteV1(obj)
 	for _, parent := range tr.Spec.ParentRefs {
 		gw, err := gatewayutil.GetParentGateway(ctx, r.Client, parent, tr.Namespace, GatewayControllerName)
 		if err != nil {
@@ -143,7 +180,7 @@ func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.Seri
 			if err != nil {
 				return ctrl.Result{}, err
 			}
-			err = controllerutil.RemoveOwnerReference(tr, netResource, r.Scheme())
+			err = controllerutil.RemoveOwnerReference(obj, netResource, r.Scheme())
 			if err != nil {
 				return ctrl.Result{}, err
 			}
@@ -163,8 +200,8 @@ func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.Seri
 		}
 	}
 
-	controllerutil.RemoveFinalizer(tr, k8sutil.Finalizer("tcproute"))
-	err := sp.Patch(ctx, tr)
+	controllerutil.RemoveFinalizer(obj, k8sutil.Finalizer("tcproute"))
+	err := sp.Patch(ctx, obj)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -173,10 +210,20 @@ func (r *TCPRouteReconciler) reconcileDelete(ctx context.Context, sp *patch.Seri
 
 // SetupWithManager sets up the controller with the Manager. A route is skipped
 // while its Gateway is not programmed, so a change to a Gateway reconciles the
-// routes that reference it.
+// routes that reference it. Watching a version that is not served stops the
+// whole manager, so without TCPRoute in the cluster nothing is set up.
 func (r *TCPRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	version, err := gatewayutil.TCPRouteVersion(mgr.GetRESTMapper())
+	if err != nil {
+		return err
+	}
+	if version == "" {
+		ctrl.Log.WithName("TCPRoute").Info("TCPRoute disabled, the cluster does not serve it")
+		return nil
+	}
+	r.version = version
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&gwv1alpha2.TCPRoute{}).
+		For(r.newRoute()).
 		Watches(&gwv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.routesForGateway)).
 		Complete(r)
 }
@@ -188,17 +235,22 @@ func (r *TCPRouteReconciler) routesForGateway(ctx context.Context, obj client.Ob
 	if !ok {
 		return nil
 	}
-	routes := &gwv1alpha2.TCPRouteList{}
+	routes := r.newRouteList()
 	if err := r.List(ctx, routes); err != nil {
 		ctrl.Log.WithName("TCPRoute").Error(err, "list routes for gateway", "namespace", gw.Namespace, "name", gw.Name)
 		return nil
 	}
 	var reqs []reconcile.Request
-	for i := range routes.Items {
-		route := &routes.Items[i]
+	err := meta.EachListItem(routes, func(item runtime.Object) error {
+		route := tcpRouteV1(item)
 		if gatewayutil.ReferencesGateway(route.Spec.ParentRefs, route.Namespace, gw) {
 			reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(route)})
 		}
+		return nil
+	})
+	if err != nil {
+		ctrl.Log.WithName("TCPRoute").Error(err, "read routes for gateway", "namespace", gw.Namespace, "name", gw.Name)
+		return nil
 	}
 	return reqs
 }

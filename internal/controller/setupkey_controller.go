@@ -22,6 +22,7 @@ import (
 	nbv1alpha1 "github.com/netbirdio/kubernetes-operator/api/v1alpha1"
 	"github.com/netbirdio/kubernetes-operator/internal/k8sutil"
 	"github.com/netbirdio/kubernetes-operator/internal/netbirdutil"
+	"github.com/netbirdio/kubernetes-operator/internal/util"
 )
 
 const (
@@ -100,6 +101,9 @@ func (r *SetupKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		}
 
 		// Auto groups have not been changed.
+		if util.Equivalent(resp.AutoGroups, autoGroupIDs) {
+			return true, nil
+		}
 		setupKeyReq := api.PutApiSetupKeysKeyIdJSONRequestBody{
 			AutoGroups: autoGroupIDs,
 		}

@@ -21,14 +21,15 @@ func Equivalent[T comparable](x, y []T) bool {
 		return false
 	}
 
-	mp := make(map[T]any)
+	counts := make(map[T]int)
 	for _, v := range x {
-		mp[v] = nil
+		counts[v]++
 	}
 	for _, v := range y {
-		if _, ok := mp[v]; !ok {
+		if counts[v] == 0 {
 			return false
 		}
+		counts[v]--
 	}
 
 	return true

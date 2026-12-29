@@ -48,7 +48,7 @@ func (r *TCPRouteReconciler) newRouteList() client.ObjectList {
 
 // tcpRouteV1 returns a TCPRoute of either version as v1. It is for reading only,
 // writes and owner references need the original object to keep its version.
-func tcpRouteV1(obj client.Object) *gwv1.TCPRoute {
+func tcpRouteV1(obj runtime.Object) *gwv1.TCPRoute {
 	switch route := obj.(type) {
 	case *gwv1.TCPRoute:
 		return route
@@ -242,11 +242,7 @@ func (r *TCPRouteReconciler) routesForGateway(ctx context.Context, obj client.Ob
 	}
 	var reqs []reconcile.Request
 	err := meta.EachListItem(routes, func(item runtime.Object) error {
-		obj, ok := item.(client.Object)
-		if !ok {
-			return nil
-		}
-		route := tcpRouteV1(obj)
+		route := tcpRouteV1(item)
 		if gatewayutil.ReferencesGateway(route.Spec.ParentRefs, route.Namespace, gw) {
 			reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(route)})
 		}

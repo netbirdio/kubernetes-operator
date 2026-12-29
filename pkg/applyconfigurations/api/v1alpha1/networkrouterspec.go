@@ -17,6 +17,8 @@ type NetworkRouterSpecApplyConfiguration struct {
 	LogLevel *string `json:"logLevel,omitempty"`
 	// WorkloadOverride contains configuration that will override the default workload.
 	WorkloadOverride *WorkloadOverrideApplyConfiguration `json:"workloadOverride,omitempty"`
+	// PodDisruptionBudget configures the budget created for the routing peers when replicas is above 1.
+	PodDisruptionBudget *PodDisruptionBudgetOverrideApplyConfiguration `json:"podDisruptionBudget,omitempty"`
 }
 
 // NetworkRouterSpecApplyConfiguration constructs a declarative configuration of the NetworkRouterSpec type for use with
@@ -54,5 +56,13 @@ func (b *NetworkRouterSpecApplyConfiguration) WithLogLevel(value string) *Networ
 // If called multiple times, the WorkloadOverride field is set to the value of the last call.
 func (b *NetworkRouterSpecApplyConfiguration) WithWorkloadOverride(value *WorkloadOverrideApplyConfiguration) *NetworkRouterSpecApplyConfiguration {
 	b.WorkloadOverride = value
+	return b
+}
+
+// WithPodDisruptionBudget sets the PodDisruptionBudget field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the PodDisruptionBudget field is set to the value of the last call.
+func (b *NetworkRouterSpecApplyConfiguration) WithPodDisruptionBudget(value *PodDisruptionBudgetOverrideApplyConfiguration) *NetworkRouterSpecApplyConfiguration {
+	b.PodDisruptionBudget = value
 	return b
 }

@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwv1alpha2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
 	nbv1alpha1 "github.com/netbirdio/kubernetes-operator/api/v1alpha1"
 	"github.com/netbirdio/kubernetes-operator/internal/gatewayutil"
@@ -142,6 +143,17 @@ func (r *GatewayReconciler) reconcileDelete(ctx context.Context, sp *patch.Seria
 			if group == gvk.Group && kind == gvk.Kind && namespace == gw.Namespace && string(ref.Name) == gw.Name {
 				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 			}
+		}
+	}
+
+	var tcpRouteList gwv1alpha2.TCPRouteList
+	err = r.Client.List(ctx, &tcpRouteList)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	for _, route := range tcpRouteList.Items {
+		if gatewayutil.ReferencesGateway(route.Spec.ParentRefs, route.Namespace, gw) {
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}
 	}
 

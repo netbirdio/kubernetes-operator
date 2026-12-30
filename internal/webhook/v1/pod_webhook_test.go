@@ -89,12 +89,14 @@ func TestPodInjectorSidecarProfile(t *testing.T) {
 				require.EqualT(t, "app-init", pod.Spec.InitContainers[1].Name)
 				require.Len(t, pod.Spec.Containers, 2)
 				require.EqualT(t, "netbird", pod.Spec.Containers[0].Name)
+				requireSidecarLiveness(t, pod.Spec.Containers[0].LivenessProbe)
 				require.EqualT(t, "app", pod.Spec.Containers[1].Name)
 			case nbv1alpha1.InjectionModeSidecar:
 				require.Len(t, pod.Spec.InitContainers, 3)
 				require.EqualT(t, "resolv-conf", pod.Spec.InitContainers[0].Name)
 				require.Nil(t, pod.Spec.InitContainers[0].RestartPolicy)
 				require.EqualT(t, "netbird", pod.Spec.InitContainers[1].Name)
+				requireSidecarLiveness(t, pod.Spec.InitContainers[1].LivenessProbe)
 				require.EqualT(t, corev1.ContainerRestartPolicyAlways, *pod.Spec.InitContainers[1].RestartPolicy)
 				require.EqualT(t, "app-init", pod.Spec.InitContainers[2].Name)
 				require.Len(t, pod.Spec.Containers, 1)
@@ -236,11 +238,44 @@ var _ = Describe("Pod Webhook", func() {
 	})
 })
 
+func requireSidecarLiveness(t *testing.T, probe *corev1.Probe) {
+	t.Helper()
+	require.NotNil(t, probe)
+	require.NotNil(t, probe.Exec)
+	require.Equal(t, []string{"netbird", "status", "--check", "ready"}, probe.Exec.Command)
+	require.EqualT(t, int32(5), probe.TimeoutSeconds)
+	require.EqualT(t, int32(10), probe.PeriodSeconds)
+	require.EqualT(t, int32(6), probe.FailureThreshold)
+}
+
+func TestPodInjectorLegacyLiveness(t *testing.T) {
+	scheme := kruntime.NewScheme()
+	require.NoError(t, nbv1.AddToScheme(scheme))
+	key := &nbv1.NBSetupKey{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"},
+		Status:     nbv1.NBSetupKeyStatus{Conditions: []nbv1.NBCondition{{Type: nbv1.NBSetupKeyReady, Status: corev1.ConditionTrue}}},
+	}
+	injector := PodNetbirdInjector{client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(key).Build()}
+	for _, native := range []string{"false", "true"} {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Namespace:   "test",
+			Annotations: map[string]string{setupKeyAnnotation: "test", sidecarAnnotation: native},
+		}}
+		require.NoError(t, injector.Default(t.Context(), pod))
+		containers := pod.Spec.Containers
+		if native == "true" {
+			containers = pod.Spec.InitContainers
+		}
+		require.Len(t, containers, 1)
+		requireSidecarLiveness(t, containers[0].LivenessProbe)
+	}
+}
+
 // A strategic merge puts the entries only the override has before those of the
 // base, so the merged lists are not in the order of the base container. Each
 // entry must still come out with its own fields and nothing from the entry that
 // was at its position before.
-func TestPodInjectorContainerOverrideEnv(t *testing.T) {
+func TestPodInjectorContainerOverride(t *testing.T) {
 	t.Parallel()
 
 	setupKey := &nbv1alpha1.SetupKey{
@@ -252,6 +287,7 @@ func TestPodInjectorContainerOverrideEnv(t *testing.T) {
 			SetupKeyRef:   corev1.LocalObjectReference{Name: "test"},
 			InjectionMode: nbv1alpha1.InjectionModeSidecar,
 			ContainerOverride: &nbv1alpha1.ContainerOverride{
+				LivenessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: 8080}}},
 				Env: []corev1.EnvVar{
 					{Name: "NB_LOG_LEVEL", Value: "debug"},
 					{Name: "NB_LOG_FILE", Value: "/dev/stderr"},
@@ -278,6 +314,7 @@ func TestPodInjectorContainerOverrideEnv(t *testing.T) {
 
 	container := pod.Spec.InitContainers[1]
 	require.EqualT(t, "netbird", container.Name)
+	require.Equal(t, sidecarProfile.Spec.ContainerOverride.LivenessProbe, container.LivenessProbe)
 	env := map[string]corev1.EnvVar{}
 	for _, e := range container.Env {
 		// The API server refuses an env var with both.

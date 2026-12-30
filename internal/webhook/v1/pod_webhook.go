@@ -223,6 +223,11 @@ func (d *PodNetbirdInjector) Default(ctx context.Context, pod *corev1.Pod) error
 		}
 	}
 
+	// Default after merging so a custom probe never inherits the exec handler.
+	if container.LivenessProbe == nil {
+		container.LivenessProbe = sidecarLivenessProbe()
+	}
+
 	volumes := []corev1.Volume{
 		{
 			Name: "netbird-run",
@@ -370,7 +375,8 @@ func (d *PodNetbirdInjector) legacyInjector(ctx context.Context, pod *corev1.Pod
 				Add: []corev1.Capability{"NET_ADMIN"},
 			},
 		},
-		VolumeMounts: nbSetupKey.Spec.VolumeMounts,
+		VolumeMounts:  nbSetupKey.Spec.VolumeMounts,
+		LivenessProbe: sidecarLivenessProbe(),
 	}
 
 	// If sidecar mode is requested, inject as a sidecar (init container with restartPolicy: Always).
@@ -384,4 +390,16 @@ func (d *PodNetbirdInjector) legacyInjector(ctx context.Context, pod *corev1.Pod
 
 	pod.Spec.Volumes = append(pod.Spec.Volumes, nbSetupKey.Spec.Volumes...)
 	return nil
+}
+
+// Restart a logged-out daemon so the entrypoint can enroll again with the setup key.
+func sidecarLivenessProbe() *corev1.Probe {
+	return &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			Exec: &corev1.ExecAction{Command: []string{"netbird", "status", "--check", "ready"}},
+		},
+		TimeoutSeconds:   5,
+		PeriodSeconds:    10,
+		FailureThreshold: 6,
+	}
 }
